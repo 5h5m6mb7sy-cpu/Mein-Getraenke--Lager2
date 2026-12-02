@@ -273,3 +273,25 @@ if (document.readyState === "loading") {
 } else {
   startApp();
 }
+
+/* =========================================
+   OFFLINE-FUNKTION AKTIVIEREN
+   ========================================= */
+
+if ("serviceWorker" in navigator &&
+    location.protocol === "https:") {
+
+  window.addEventListener("load", () => {
+    navigator.serviceWorker
+      .register("./sw.js")
+      .then(() => {
+        console.info("Offline-Funktion wurde registriert.");
+      })
+      .catch((error) => {
+        console.error(
+          "Offline-Funktion konnte nicht gestartet werden:",
+          error
+        );
+      });
+  });
+}
