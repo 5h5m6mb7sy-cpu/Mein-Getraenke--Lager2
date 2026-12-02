@@ -183,6 +183,7 @@ const pageTitles = {
 
 let previousPage = null;
 
+
 function showPage(page) {
   const title = pageTitles[page];
 
@@ -198,6 +199,7 @@ function showPage(page) {
   const content = document.getElementById("page-content");
 
   if (!dashboard || !welcome || !container || !content) {
+    console.error("Ein benötigter Seitenbereich wurde nicht gefunden.");
     return;
   }
 
@@ -205,18 +207,44 @@ function showPage(page) {
   welcome.hidden = true;
   container.hidden = false;
 
-  content.innerHTML = "";
+  // Alle vorhandenen Inhaltsseiten zunächst ausblenden.
+  content.querySelectorAll(".app-page").forEach((section) => {
+    section.hidden = true;
+  });
 
-  const heading = document.createElement("h2");
-  heading.textContent = title;
+  // Alte automatisch erzeugte Platzhalter entfernen.
+  const oldPlaceholder = content.querySelector("[data-generated-page]");
+  if (oldPlaceholder) {
+    oldPlaceholder.remove();
+  }
 
-  const message = document.createElement("p");
-  message.textContent =
-    "Dieser Bereich wird im nächsten Schritt eingerichtet.";
+  // Prüfen, ob die gewünschte Seite bereits in der HTML-Datei existiert.
+  const pageElement = document.getElementById(`${page}-page`);
 
-  content.appendChild(heading);
-  content.appendChild(message);
+  if (pageElement) {
+    pageElement.hidden = false;
+  } else {
+    // Für noch nicht eingerichtete Bereiche einen Platzhalter anzeigen.
+    const placeholder = document.createElement("section");
+    placeholder.dataset.generatedPage = "true";
+
+    const heading = document.createElement("h2");
+    heading.textContent = title;
+
+    const message = document.createElement("p");
+    message.textContent = "Dieser Bereich wird im nächsten Schritt eingerichtet.";
+
+    placeholder.appendChild(heading);
+    placeholder.appendChild(message);
+    content.appendChild(placeholder);
+  }
+
+  // Artikelliste beim Öffnen aktualisieren.
+  if (page === "articles") {
+    renderArticleList();
+  }
 }
+
 
 function showDashboard() {
   const dashboard = document.querySelector(".dashboard");
