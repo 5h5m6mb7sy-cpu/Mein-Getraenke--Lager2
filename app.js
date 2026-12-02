@@ -1399,6 +1399,7 @@ const PAGE_TITLES = {
   settings: "Einstellungen und Sicherung"
 };
 
+
 function showPage(page) {
   const container = document.getElementById("page-container");
   const dashboard = document.querySelector(".dashboard");
@@ -1422,18 +1423,13 @@ function showPage(page) {
     section = document.createElement("section");
     section.id = page + "-page";
     section.className = "app-page";
+    section.innerHTML =
+      "<h2>" + PAGE_TITLES[page] + "</h2>" +
+      "<p>Die Bedienoberfläche wird im nächsten Schritt ergänzt.</p>";
     content.appendChild(section);
   }
 
   section.hidden = false;
-
-  if (!section.dataset.initialized) {
-    section.innerHTML =
-      "<h2>" + PAGE_TITLES[page] + "</h2>" +
-      "<p>Die Bedienoberfläche wird im nächsten Schritt ergänzt.</p>";
-
-    section.dataset.initialized = "true";
-  }
 
   if (page === "articles") {
     renderArticleList();
