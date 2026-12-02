@@ -794,11 +794,11 @@ async function postStockMovement(data) {
     };
 
     transaction.oncomplete = () => {
-      resolve({
-        success: true,
-        newStock: undefined
-      });
-    };
+  resolve({
+    success: true,
+    newStock: newStockResult
+  });
+};
 
     transaction.onabort = () => {
       if (failure) {
