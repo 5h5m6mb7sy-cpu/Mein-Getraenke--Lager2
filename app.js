@@ -1,26 +1,137 @@
+
 "use strict";
 
-/* =========================================
+/* =====================================================
    MEIN GETRÄNKE-LAGER 2.0
-   Lokales Datenbank-Grundgerüst
-   ========================================= */
+   Lokale Datenbank und Geschäftslogik
+   Keine Cloud, kein Benutzerkonto, keine laufenden Kosten
+   ===================================================== */
 
 const APP_NAME = "Mein Getränke-Lager";
-const APP_VERSION = "2.0";
-
+const APP_VERSION = "2.0.1";
 const DATABASE_NAME = "MeinGetraenkeLagerV2";
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
 
 let database = null;
 
-/* =========================================
-   DATENBANK ÖFFNEN
-   ========================================= */
+/* -----------------------------------------------------
+   HILFSFUNKTIONEN
+   ----------------------------------------------------- */
+
+function makeId() {
+  if (crypto && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+
+  return Date.now() + "-" + Math.random().toString(16).slice(2);
+}
+
+function now() {
+  return new Date().toISOString();
+}
+
+function asText(value) {
+  return String(value ?? "").trim();
+}
+
+function asNumber(value, fieldName = "Wert") {
+  const number = Number(value);
+
+  if (!Number.isFinite(number)) {
+    throw new Error(fieldName + " ist keine gültige Zahl.");
+  }
+
+  return number;
+}
+
+function asWholeNumber(value, fieldName = "Menge") {
+  const number = asNumber(value, fieldName);
+
+  if (!Number.isSafeInteger(number) || number < 0) {
+    throw new Error(fieldName + " muss eine ganze Zahl ab 0 sein.");
+  }
+
+  return number;
+}
+
+function asPositiveQuantity(value) {
+  const number = asWholeNumber(value, "Menge");
+
+  if (number < 1) {
+    throw new Error("Die Menge muss mindestens 1 Stück betragen.");
+  }
+
+  return number;
+}
+
+function bookingKey(value) {
+  return asText(value) || makeId();
+}
+
+function requestResult(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(
+      request.error || new Error("Datenbankfehler.")
+    );
+  });
+}
+
+function transactionDone(transaction) {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(
+      transaction.error || new Error("Die Buchung wurde abgebrochen.")
+    );
+    transaction.onerror = () => reject(
+      transaction.error || new Error("Datenbankfehler.")
+    );
+  });
+}
+
+function getStore(transaction, name) {
+  return transaction.objectStore(name);
+}
+
+function getFromStore(store, id) {
+  return requestResult(store.get(Number(id)));
+}
+
+function getAllFromStore(store) {
+  return requestResult(store.getAll());
+}
+
+function ensureText(value, label) {
+  const text = asText(value);
+
+  if (!text) {
+    throw new Error(label + " darf nicht leer sein.");
+  }
+
+  return text;
+}
+
+function ensureActive(record, label) {
+  if (!record || record.status !== "active") {
+    throw new Error(label + " ist nicht vorhanden oder nicht aktiv.");
+  }
+}
+
+/* -----------------------------------------------------
+   DATENBANK
+   ----------------------------------------------------- */
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
     if (!("indexedDB" in window)) {
-      reject(new Error("Lokale Datenspeicherung wird nicht unterstützt."));
+      reject(new Error(
+        "Dieser Browser unterstützt keine lokale Datenbank."
+      ));
+      return;
+    }
+
+    if (database) {
+      resolve(database);
       return;
     }
 
@@ -29,76 +140,95 @@ function openDatabase() {
       DATABASE_VERSION
     );
 
-    request.onupgradeneeded = (event) => {
+    request.onupgradeneeded = event => {
       const db = event.target.result;
+      const upgrade = event.target.transaction;
 
-      if (!db.objectStoreNames.contains("articles")) {
-        const store = db.createObjectStore("articles", {
-          keyPath: "id",
-          autoIncrement: true
-        });
+      function createStore(name, options) {
+        if (!db.objectStoreNames.contains(name)) {
+          return db.createObjectStore(name, options);
+        }
 
-        store.createIndex("name", "name", {
-          unique: false
-        });
+        return upgrade.objectStore(name);
+      }
 
-        store.createIndex("ean", "ean", {
+      const articles = createStore("articles", {
+        keyPath: "id",
+        autoIncrement: true
+      });
+
+      if (!articles.indexNames.contains("name")) {
+        articles.createIndex("name", "name", { unique: false });
+      }
+
+      if (!articles.indexNames.contains("ean")) {
+        articles.createIndex("ean", "ean", { unique: false });
+      }
+
+      if (!articles.indexNames.contains("archived")) {
+        articles.createIndex("archived", "archived", { unique: false });
+      }
+
+      const suppliers = createStore("suppliers", {
+        keyPath: "id",
+        autoIncrement: true
+      });
+
+      if (!suppliers.indexNames.contains("name")) {
+        suppliers.createIndex("name", "name", { unique: false });
+      }
+
+      const movements = createStore("movements", {
+        keyPath: "id",
+        autoIncrement: true
+      });
+
+      if (!movements.indexNames.contains("articleId")) {
+        movements.createIndex("articleId", "articleId", {
           unique: false
         });
       }
 
-      if (!db.objectStoreNames.contains("suppliers")) {
-        db.createObjectStore("suppliers", {
-          keyPath: "id",
-          autoIncrement: true
-        });
+      if (!movements.indexNames.contains("date")) {
+        movements.createIndex("date", "date", { unique: false });
       }
 
-      if (!db.objectStoreNames.contains("movements")) {
-        const store = db.createObjectStore("movements", {
-          keyPath: "id",
-          autoIncrement: true
-        });
-
-        store.createIndex("articleId", "articleId", {
-          unique: false
-        });
-
-        store.createIndex("date", "date", {
-          unique: false
-        });
-
-        store.createIndex("bookingKey", "bookingKey", {
+      if (!movements.indexNames.contains("bookingKey")) {
+        movements.createIndex("bookingKey", "bookingKey", {
           unique: true
         });
       }
 
-      if (!db.objectStoreNames.contains("events")) {
-        db.createObjectStore("events", {
-          keyPath: "id",
-          autoIncrement: true
-        });
+      const events = createStore("events", {
+        keyPath: "id",
+        autoIncrement: true
+      });
+
+      if (!events.indexNames.contains("date")) {
+        events.createIndex("date", "date", { unique: false });
       }
 
-      if (!db.objectStoreNames.contains("consignments")) {
-        db.createObjectStore("consignments", {
-          keyPath: "id",
-          autoIncrement: true
-        });
-      }
+      const consignments = createStore("consignments", {
+        keyPath: "id",
+        autoIncrement: true
+      });
 
-      if (!db.objectStoreNames.contains("equipment")) {
-        db.createObjectStore("equipment", {
-          keyPath: "id",
-          autoIncrement: true
-        });
-      }
+      const equipment = createStore("equipment", {
+        keyPath: "id",
+        autoIncrement: true
+      });
 
-      if (!db.objectStoreNames.contains("settings")) {
-        db.createObjectStore("settings", {
-          keyPath: "key"
-        });
-      }
+      const settings = createStore("settings", {
+        keyPath: "key"
+      });
+
+      // Vorhandene Stores werden bei einem Upgrade beibehalten.
+      // Die neue Version ergänzt lediglich fehlende Indizes.
+      void suppliers;
+      void events;
+      void consignments;
+      void equipment;
+      void settings;
     };
 
     request.onsuccess = () => {
@@ -112,70 +242,1152 @@ function openDatabase() {
       resolve(database);
     };
 
-    request.onerror = () => {
-      reject(request.error);
+    request.onerror = () => reject(
+      request.error || new Error("Datenbank konnte nicht geöffnet werden.")
+    );
+
+    request.onblocked = () => {
+      console.warn(
+        "Datenbank-Upgrade blockiert. Bitte andere App-Tabs schließen."
+      );
     };
   });
 }
 
-/* =========================================
-   DATENBANK-TRANSAKTION
-   ========================================= */
+async function runTransaction(storeNames, mode, callback) {
+  const db = await openDatabase();
+  const transaction = db.transaction(storeNames, mode);
+  const done = transactionDone(transaction);
 
-function databaseTransaction(storeNames, mode = "readonly") {
-  if (!database) {
-    throw new Error("Die Datenbank ist noch nicht geöffnet.");
+  let result;
+
+  try {
+    result = await callback(transaction);
+  } catch (error) {
+    try {
+      transaction.abort();
+    } catch (_) {
+      // Transaktion wurde möglicherweise bereits beendet.
+    }
+
+    throw error;
   }
 
-  return database.transaction(storeNames, mode);
+  await done;
+  return result;
 }
 
-/* =========================================
-   HILFSFUNKTIONEN
-   ========================================= */
+/* -----------------------------------------------------
+   ARTIKEL
+   ----------------------------------------------------- */
 
-function createBookingKey() {
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-  ) {
-    return crypto.randomUUID();
+function validateArticle(data) {
+  const name = ensureText(data.name, "Artikelname");
+
+  const stock = asWholeNumber(data.stock ?? 0, "Bestand");
+  const minimumStock = asWholeNumber(
+    data.minimumStock ?? 0,
+    "Mindestbestand"
+  );
+
+  const fillVolume = data.fillVolume === "" ||
+    data.fillVolume === null ||
+    data.fillVolume === undefined
+    ? null
+    : asNumber(data.fillVolume, "Füllmenge");
+
+  if (fillVolume !== null && fillVolume < 0) {
+    throw new Error("Die Füllmenge darf nicht negativ sein.");
   }
 
-  return (
-    Date.now().toString(36) +
-    "-" +
-    Math.random().toString(36).slice(2) +
-    "-" +
-    Math.random().toString(36).slice(2)
+  const packSizes = Array.isArray(data.packSizes)
+    ? data.packSizes.map(pack => {
+        const piecesPerPack = asPositiveQuantity(
+          pack.piecesPerPack
+        );
+
+        return {
+          name: ensureText(pack.name, "Packungsname"),
+          piecesPerPack
+        };
+      })
+    : [];
+
+  return {
+    ...data,
+    name,
+    brand: asText(data.brand),
+    articleNumber: asText(data.articleNumber),
+    ean: asText(data.ean),
+    category: asText(data.category),
+    fillVolume,
+    stock,
+    minimumStock,
+    location: asText(data.location),
+    packSizes,
+    supplierIds: Array.isArray(data.supplierIds)
+      ? [...new Set(data.supplierIds.map(Number))]
+      : [],
+    preferredSupplierId: data.preferredSupplierId
+      ? Number(data.preferredSupplierId)
+      : null,
+    archived: Boolean(data.archived),
+    updatedAt: now()
+  };
+}
+
+async function saveArticle(data) {
+  const article = validateArticle(data);
+
+  return runTransaction(["articles"], "readwrite", async tx => {
+    const store = getStore(tx, "articles");
+
+    if (data.id) {
+      const old = await getFromStore(store, data.id);
+
+      if (!old) {
+        throw new Error("Artikel wurde nicht gefunden.");
+      }
+
+      if (old.stock !== article.stock) {
+        throw new Error(
+          "Bestände dürfen nicht direkt im Artikel geändert werden. " +
+          "Bitte eine Lagerkorrektur buchen."
+        );
+      }
+
+      article.id = old.id;
+      article.createdAt = old.createdAt;
+      store.put(article);
+
+      return old.id;
+    }
+
+    article.createdAt = now();
+    return requestResult(store.add(article));
+  });
+}
+
+async function getArticle(id) {
+  return runTransaction(["articles"], "readonly", async tx => {
+    return getFromStore(getStore(tx, "articles"), id);
+  });
+}
+
+async function getAllArticles(includeArchived = false) {
+  return runTransaction(["articles"], "readonly", async tx => {
+    const records = await getAllFromStore(
+      getStore(tx, "articles")
+    );
+
+    return records
+      .filter(item => includeArchived || !item.archived)
+      .sort((a, b) => a.name.localeCompare(b.name, "de"));
+  });
+}
+
+async function searchArticles(searchText) {
+  const query = asText(searchText).toLocaleLowerCase("de");
+  const articles = await getAllArticles();
+
+  if (!query) return articles;
+
+  const suppliers = await getAllSuppliers();
+  const supplierNames = new Map(
+    suppliers.map(supplier => [supplier.id, supplier.name])
+  );
+
+  return articles.filter(article => {
+    const supplierText = (article.supplierIds || [])
+      .map(id => supplierNames.get(id) || "")
+      .join(" ");
+
+    const combined = [
+      article.name,
+      article.brand,
+      article.articleNumber,
+      article.ean,
+      article.category,
+      article.location,
+      supplierText
+    ].join(" ").toLocaleLowerCase("de");
+
+    return combined.includes(query);
+  });
+}
+
+async function archiveArticle(id) {
+  return runTransaction(["articles"], "readwrite", async tx => {
+    const store = getStore(tx, "articles");
+    const article = await getFromStore(store, id);
+
+    if (!article) {
+      throw new Error("Artikel wurde nicht gefunden.");
+    }
+
+    if (article.stock !== 0) {
+      throw new Error(
+        "Artikel können nur bei einem Bestand von 0 archiviert werden."
+      );
+    }
+
+    article.archived = true;
+    article.archivedAt = now();
+    article.updatedAt = now();
+
+    store.put(article);
+    return true;
+  });
+}
+
+/* -----------------------------------------------------
+   LIEFERANTEN
+   ----------------------------------------------------- */
+
+async function saveSupplier(data) {
+  const supplier = {
+    name: ensureText(data.name, "Lieferantenname"),
+    contactPerson: asText(data.contactPerson),
+    phone: asText(data.phone),
+    email: asText(data.email),
+    notes: asText(data.notes),
+    updatedAt: now()
+  };
+
+  return runTransaction(["suppliers"], "readwrite", async tx => {
+    const store = getStore(tx, "suppliers");
+
+    if (data.id) {
+      const old = await getFromStore(store, data.id);
+
+      if (!old) throw new Error("Lieferant nicht gefunden.");
+
+      supplier.id = old.id;
+      supplier.createdAt = old.createdAt;
+      store.put(supplier);
+
+      return old.id;
+    }
+
+    supplier.createdAt = now();
+    return requestResult(store.add(supplier));
+  });
+}
+
+async function getSupplier(id) {
+  return runTransaction(["suppliers"], "readonly", async tx => {
+    return getFromStore(getStore(tx, "suppliers"), id);
+  });
+}
+
+async function getAllSuppliers() {
+  return runTransaction(["suppliers"], "readonly", async tx => {
+    const records = await getAllFromStore(
+      getStore(tx, "suppliers")
+    );
+
+    return records.sort((a, b) =>
+      a.name.localeCompare(b.name, "de")
+    );
+  });
+}
+
+async function assignSupplierToArticle(
+  articleId,
+  supplierId,
+  preferred = false
+) {
+  return runTransaction(
+    ["articles", "suppliers"],
+    "readwrite",
+    async tx => {
+      const articles = getStore(tx, "articles");
+      const suppliers = getStore(tx, "suppliers");
+
+      const article = await getFromStore(articles, articleId);
+      const supplier = await getFromStore(suppliers, supplierId);
+
+      if (!article || article.archived) {
+        throw new Error("Artikel nicht gefunden.");
+      }
+
+      if (!supplier) {
+        throw new Error("Lieferant nicht gefunden.");
+      }
+
+      article.supplierIds = article.supplierIds || [];
+
+      if (!article.supplierIds.includes(Number(supplierId))) {
+        article.supplierIds.push(Number(supplierId));
+      }
+
+      if (preferred) {
+        article.preferredSupplierId = Number(supplierId);
+      }
+
+      article.updatedAt = now();
+      articles.put(article);
+
+      return true;
+    }
   );
 }
 
+/* -----------------------------------------------------
+   LAGERBEWEGUNGEN
+   ----------------------------------------------------- */
 
-function currentDateTime() {
-  return new Date().toISOString();
+const MOVEMENT_TYPES = {
+  goods_receipt: "Wareneingang",
+  shop_sale: "Verkauf",
+  internal_removal: "Interne Entnahme",
+  breakage: "Bruch",
+  return: "Rückgabe",
+  stock_correction: "Bestandskorrektur",
+  event_issue: "Ausgabe Veranstaltung",
+  event_return: "Rückgabe Veranstaltung",
+  event_consumption: "Verbrauch Veranstaltung",
+  event_damage: "Beschädigung Veranstaltung",
+  event_loss: "Verlust Veranstaltung",
+  consignment_issue: "Ausgabe Kommission",
+  consignment_return: "Rückgabe Kommission",
+  consignment_sold: "Verkauf Kommission"
+};
+
+async function postStockMovement(data) {
+  const articleId = Number(data.articleId);
+  const quantity = asPositiveQuantity(data.quantity);
+  const type = ensureText(data.type, "Buchungsart");
+  const key = bookingKey(data.bookingKey);
+
+  if (!Number.isSafeInteger(articleId) || articleId < 1) {
+    throw new Error("Ungültige Artikelnummer.");
+  }
+
+  if (!MOVEMENT_TYPES[type]) {
+    throw new Error("Unbekannte Buchungsart.");
+  }
+
+  let direction;
+
+  if (type === "goods_receipt" || type === "return") {
+    direction = 1;
+  } else if (type === "stock_correction") {
+    direction = Number(data.direction);
+
+    if (![1, -1].includes(direction)) {
+      throw new Error("Bitte die Richtung der Korrektur angeben.");
+    }
+  } else {
+    direction = -1;
+  }
+
+  return runTransaction(
+    ["articles", "movements"],
+    "readwrite",
+    async tx => {
+      const articles = getStore(tx, "articles");
+      const movements = getStore(tx, "movements");
+
+      const article = await getFromStore(articles, articleId);
+
+      if (!article || article.archived) {
+        throw new Error("Artikel nicht gefunden oder archiviert.");
+      }
+
+      const oldStock = article.stock;
+      const newStock = oldStock + quantity * direction;
+
+      if (newStock < 0) {
+        throw new Error("Der Bestand reicht für diese Buchung nicht aus.");
+      }
+
+      article.stock = newStock;
+      article.updatedAt = now();
+
+      articles.put(article);
+
+      movements.add({
+        articleId,
+        type,
+        typeLabel: MOVEMENT_TYPES[type],
+        quantity,
+        direction,
+        oldStock,
+        newStock,
+        date: now(),
+        bookingKey: key,
+        note: asText(data.note),
+        sourceId: data.sourceId ?? null
+      });
+
+      return {
+        success: true,
+        oldStock,
+        newStock,
+        bookingKey: key
+      };
+    }
+  );
 }
 
-function validateWholeQuantity(quantity) {
-  const value = Number(quantity);
+async function getAllMovements() {
+  return runTransaction(["movements"], "readonly", async tx => {
+    const records = await getAllFromStore(
+      getStore(tx, "movements")
+    );
 
-  if (
-    !Number.isSafeInteger(value) ||
-    value <= 0
-  ) {
-    throw new Error(
-      "Bitte eine ganze Menge größer als null eingeben."
+    return records.sort((a, b) =>
+      new Date(b.date) - new Date(a.date)
+    );
+  });
+}
+
+async function getMovementsForArticle(articleId) {
+  const records = await getAllMovements();
+
+  return records.filter(item =>
+    item.articleId === Number(articleId)
+  );
+}
+
+/* -----------------------------------------------------
+   VERANSTALTUNGEN
+   ----------------------------------------------------- */
+
+async function createEvent(data) {
+  const event = {
+    name: ensureText(data.name, "Veranstaltungsname"),
+    date: asText(data.date),
+    location: asText(data.location),
+    notes: asText(data.notes),
+    status: "active",
+    items: {},
+    createdAt: now(),
+    updatedAt: now()
+  };
+
+  return runTransaction(["events"], "readwrite", async tx => {
+    return requestResult(
+      getStore(tx, "events").add(event)
+    );
+  });
+}
+
+async function getEvent(id) {
+  return runTransaction(["events"], "readonly", async tx => {
+    return getFromStore(getStore(tx, "events"), id);
+  });
+}
+
+async function getAllEvents() {
+  return runTransaction(["events"], "readonly", async tx => {
+    const records = await getAllFromStore(
+      getStore(tx, "events")
+    );
+
+    return records.sort((a, b) =>
+      String(b.date).localeCompare(String(a.date))
+    );
+  });
+}
+
+function getEventItem(event, articleId) {
+  const key = String(articleId);
+
+  if (!event.items[key]) {
+    event.items[key] = {
+      articleId: Number(articleId),
+      issued: 0,
+      returned: 0,
+      consumed: 0,
+      damaged: 0,
+      lost: 0
+    };
+  }
+
+  return event.items[key];
+}
+
+async function updateEventQuantity(
+  eventId,
+  articleId,
+  quantity,
+  action,
+  key
+) {
+  const amount = asPositiveQuantity(quantity);
+  const id = Number(articleId);
+  const validActions = [
+    "issue",
+    "return",
+    "consumed",
+    "damaged",
+    "lost"
+  ];
+
+  if (!validActions.includes(action)) {
+    throw new Error("Unbekannte Veranstaltungsbuchung.");
+  }
+
+  return runTransaction(
+    ["events", "articles", "movements"],
+    "readwrite",
+    async tx => {
+      const events = getStore(tx, "events");
+      const articles = getStore(tx, "articles");
+      const movements = getStore(tx, "movements");
+
+      const event = await getFromStore(events, eventId);
+      const article = await getFromStore(articles, id);
+
+      ensureActive(event, "Veranstaltung");
+
+      if (!article || article.archived) {
+        throw new Error("Artikel nicht gefunden.");
+      }
+
+      const item = getEventItem(event, id);
+      const outstanding = item.issued -
+        item.returned -
+        item.consumed -
+        item.damaged -
+        item.lost;
+
+      let direction = 0;
+      let type = "";
+
+      if (action === "issue") {
+        if (article.stock < amount) {
+          throw new Error("Nicht genügend Lagerbestand.");
+        }
+
+        article.stock -= amount;
+        item.issued += amount;
+        direction = -1;
+        type = "event_issue";
+      } else {
+        if (outstanding < amount) {
+          throw new Error(
+            "Es sind nicht genügend offene Stücke vorhanden."
+          );
+        }
+
+        if (action === "return") {
+          article.stock += amount;
+          item.returned += amount;
+          direction = 1;
+          type = "event_return";
+        } else if (action === "consumed") {
+          item.consumed += amount;
+          type = "event_consumption";
+        } else if (action === "damaged") {
+          item.damaged += amount;
+          type = "event_damage";
+        } else {
+          item.lost += amount;
+          type = "event_loss";
+        }
+      }
+
+      article.updatedAt = now();
+      event.updatedAt = now();
+
+      articles.put(article);
+      events.put(event);
+
+      movements.add({
+        articleId: id,
+        type,
+        typeLabel: MOVEMENT_TYPES[type],
+        quantity: amount,
+        direction,
+        oldStock: article.stock - direction * amount,
+        newStock: article.stock,
+        date: now(),
+        bookingKey: bookingKey(key),
+        note: "Veranstaltung: " + event.name,
+        sourceId: Number(eventId)
+      });
+
+      return {
+        success: true,
+        outstanding: outstanding +
+          (action === "issue" ? amount : -amount)
+      };
+    }
+  );
+}
+
+async function issueToEvent(eventId, articleId, quantity, key) {
+  return updateEventQuantity(
+    eventId, articleId, quantity, "issue", key
+  );
+}
+
+async function returnFromEvent(eventId, articleId, quantity, key) {
+  return updateEventQuantity(
+    eventId, articleId, quantity, "return", key
+  );
+}
+
+async function recordEventConsumption(
+  eventId, articleId, quantity, key
+) {
+  return updateEventQuantity(
+    eventId, articleId, quantity, "consumed", key
+  );
+}
+
+async function recordEventDamage(eventId, articleId, quantity, key) {
+  return updateEventQuantity(
+    eventId, articleId, quantity, "damaged", key
+  );
+}
+
+async function recordEventLoss(eventId, articleId, quantity, key) {
+  return updateEventQuantity(
+    eventId, articleId, quantity, "lost", key
+  );
+}
+
+function calculateEventOpen(item) {
+  return item.issued -
+    item.returned -
+    item.consumed -
+    item.damaged -
+    item.lost;
+}
+
+async function archiveEvent(eventId) {
+  return runTransaction(["events"], "readwrite", async tx => {
+    const store = getStore(tx, "events");
+    const event = await getFromStore(store, eventId);
+
+    if (!event) throw new Error("Veranstaltung nicht gefunden.");
+
+    const open = Object.values(event.items || {})
+      .reduce((sum, item) => sum + calculateEventOpen(item), 0);
+
+    if (open !== 0) {
+      throw new Error(
+        "Die Veranstaltung hat noch offene Mengen. " +
+        "Bitte zuerst alle Artikel abrechnen."
+      );
+    }
+
+    event.status = "archived";
+    event.archivedAt = now();
+    store.put(event);
+
+    return true;
+  });
+}
+
+/* -----------------------------------------------------
+   KOMMISSION
+   ----------------------------------------------------- */
+
+async function createConsignment(data) {
+  const record = {
+    name: ensureText(data.name, "Bezeichnung"),
+    customer: asText(data.customer),
+    date: asText(data.date),
+    notes: asText(data.notes),
+    status: "active",
+    items: {},
+    createdAt: now(),
+    updatedAt: now()
+  };
+
+  return runTransaction(["consignments"], "readwrite", async tx => {
+    return requestResult(
+      getStore(tx, "consignments").add(record)
+    );
+  });
+}
+
+async function getConsignment(id) {
+  return runTransaction(["consignments"], "readonly", async tx => {
+    return getFromStore(getStore(tx, "consignments"), id);
+  });
+}
+
+async function getAllConsignments() {
+  return runTransaction(["consignments"], "readonly", async tx => {
+    const records = await getAllFromStore(
+      getStore(tx, "consignments")
+    );
+
+    return records.sort((a, b) =>
+      new Date(b.createdAt) - new Date(a.createdAt)
+    );
+  });
+}
+
+function getConsignmentItem(record, articleId) {
+  const key = String(articleId);
+
+  if (!record.items[key]) {
+    record.items[key] = {
+      articleId: Number(articleId),
+      issued: 0,
+      sold: 0,
+      returned: 0
+    };
+  }
+
+  return record.items[key];
+}
+
+async function updateConsignment(
+  consignmentId,
+  articleId,
+  quantity,
+  action,
+  key
+) {
+  const amount = asPositiveQuantity(quantity);
+  const id = Number(articleId);
+
+  return runTransaction(
+    ["consignments", "articles", "movements"],
+    "readwrite",
+    async tx => {
+      const consignments = getStore(tx, "consignments");
+      const articles = getStore(tx, "articles");
+      const movements = getStore(tx, "movements");
+
+      const record = await getFromStore(
+        consignments, consignmentId
+      );
+
+      const article = await getFromStore(articles, id);
+
+      ensureActive(record, "Kommission");
+
+      if (!article || article.archived) {
+        throw new Error("Artikel nicht gefunden.");
+      }
+
+      const item = getConsignmentItem(record, id);
+      const open = item.issued - item.sold - item.returned;
+
+      let direction = 0;
+      let type = "";
+
+      if (action === "issue") {
+        if (article.stock < amount) {
+          throw new Error("Nicht genügend Lagerbestand.");
+        }
+
+        article.stock -= amount;
+        item.issued += amount;
+        direction = -1;
+        type = "consignment_issue";
+      } else {
+        if (open < amount) {
+          throw new Error("Die offene Kommissionsmenge reicht nicht aus.");
+        }
+
+        if (action === "sold") {
+          item.sold += amount;
+          type = "consignment_sold";
+        } else if (action === "return") {
+          item.returned += amount;
+          article.stock += amount;
+          direction = 1;
+          type = "consignment_return";
+        } else {
+          throw new Error("Unbekannte Kommissionsbuchung.");
+        }
+      }
+
+      article.updatedAt = now();
+      record.updatedAt = now();
+
+      articles.put(article);
+      consignments.put(record);
+
+      movements.add({
+        articleId: id,
+        type,
+        typeLabel: MOVEMENT_TYPES[type],
+        quantity: amount,
+        direction,
+        oldStock: article.stock - direction * amount,
+        newStock: article.stock,
+        date: now(),
+        bookingKey: bookingKey(key),
+        note: "Kommission: " + record.name,
+        sourceId: Number(consignmentId)
+      });
+
+      return {
+        success: true,
+        open: item.issued - item.sold - item.returned
+      };
+    }
+  );
+}
+
+async function issueToConsignment(
+  consignmentId, articleId, quantity, key
+) {
+  return updateConsignment(
+    consignmentId, articleId, quantity, "issue", key
+  );
+}
+
+async function recordConsignmentSold(
+  consignmentId, articleId, quantity, key
+) {
+  return updateConsignment(
+    consignmentId, articleId, quantity, "sold", key
+  );
+}
+
+async function returnFromConsignment(
+  consignmentId, articleId, quantity, key
+) {
+  return updateConsignment(
+    consignmentId, articleId, quantity, "return", key
+  );
+}
+
+function calculateConsignmentOpen(item) {
+  return item.issued - item.sold - item.returned;
+}
+
+async function closeConsignment(id) {
+  return runTransaction(["consignments"], "readwrite", async tx => {
+    const store = getStore(tx, "consignments");
+    const record = await getFromStore(store, id);
+
+    ensureActive(record, "Kommission");
+
+    const open = Object.values(record.items || {})
+      .reduce((sum, item) =>
+        sum + calculateConsignmentOpen(item), 0
+      );
+
+    if (open !== 0) {
+      throw new Error(
+        "Die Kommission hat noch offene Mengen."
+      );
+    }
+
+    record.status = "closed";
+    record.closedAt = now();
+    store.put(record);
+
+    return true;
+  });
+}
+
+/* -----------------------------------------------------
+   ZAPFANLAGEN UND EQUIPMENT
+   ----------------------------------------------------- */
+
+const EQUIPMENT_STATUSES = [
+  "available",
+  "issued",
+  "maintenance",
+  "retired"
+];
+
+async function saveEquipment(data) {
+  const status = asText(data.status) || "available";
+
+  if (!EQUIPMENT_STATUSES.includes(status)) {
+    throw new Error("Ungültiger Gerätestatus.");
+  }
+
+  const record = {
+    name: ensureText(data.name, "Gerätename"),
+    type: asText(data.type),
+    location: asText(data.location),
+    status,
+    eventId: data.eventId ? Number(data.eventId) : null,
+    issueDate: asText(data.issueDate),
+    returnDate: asText(data.returnDate),
+    notes: asText(data.notes),
+    updatedAt: now()
+  };
+
+  return runTransaction(["equipment"], "readwrite", async tx => {
+    const store = getStore(tx, "equipment");
+
+    if (data.id) {
+      const old = await getFromStore(store, data.id);
+
+      if (!old) throw new Error("Gerät nicht gefunden.");
+
+      record.id = old.id;
+      record.createdAt = old.createdAt;
+      store.put(record);
+
+      return old.id;
+    }
+
+    record.createdAt = now();
+    return requestResult(store.add(record));
+  });
+}
+
+async function getAllEquipment() {
+  return runTransaction(["equipment"], "readonly", async tx => {
+    const records = await getAllFromStore(
+      getStore(tx, "equipment")
+    );
+
+    return records.sort((a, b) =>
+      a.name.localeCompare(b.name, "de")
+    );
+  });
+}
+
+async function updateEquipmentStatus(id, status) {
+  if (!EQUIPMENT_STATUSES.includes(status)) {
+    throw new Error("Ungültiger Gerätestatus.");
+  }
+
+  return runTransaction(["equipment"], "readwrite", async tx => {
+    const store = getStore(tx, "equipment");
+    const record = await getFromStore(store, id);
+
+    if (!record) throw new Error("Gerät nicht gefunden.");
+
+    record.status = status;
+    record.updatedAt = now();
+
+    if (status === "issued") {
+      record.issueDate = now();
+    }
+
+    if (status === "available") {
+      record.returnDate = now();
+    }
+
+    store.put(record);
+    return true;
+  });
+}
+
+/* -----------------------------------------------------
+   STATISTIKEN
+   ----------------------------------------------------- */
+
+async function getStatistics(startDate, endDate) {
+  const movements = await getAllMovements();
+  const articles = await getAllArticles(true);
+
+  const start = startDate ? new Date(startDate) : null;
+  const end = endDate ? new Date(endDate) : null;
+
+  const filtered = movements.filter(item => {
+    const date = new Date(item.date);
+
+    return (!start || date >= start) &&
+      (!end || date <= end);
+  });
+
+  const sales = filtered.filter(item =>
+    item.type === "shop_sale"
+  );
+
+  const soldByArticle = {};
+
+  for (const movement of sales) {
+    soldByArticle[movement.articleId] =
+      (soldByArticle[movement.articleId] || 0) +
+      movement.quantity;
+  }
+
+  const articleNames = new Map(
+    articles.map(item => [item.id, item.name])
+  );
+
+  const topSellers = Object.entries(soldByArticle)
+    .map(([id, quantity]) => ({
+      articleId: Number(id),
+      name: articleNames.get(Number(id)) || "Unbekannter Artikel",
+      quantity
+    }))
+    .sort((a, b) => b.quantity - a.quantity);
+
+  return {
+    period: {
+      start: startDate || null,
+      end: endDate || null
+    },
+    shopSalesQuantity: sales.reduce(
+      (sum, item) => sum + item.quantity, 0
+    ),
+    shopSalesCount: sales.length,
+    topSellers,
+    movements: filtered
+  };
+}
+
+/* -----------------------------------------------------
+   DATENSICHERUNG
+   ----------------------------------------------------- */
+
+const BACKUP_STORES = [
+  "articles",
+  "suppliers",
+  "movements",
+  "events",
+  "consignments",
+  "equipment",
+  "settings"
+];
+
+async function createBackup() {
+  const db = await openDatabase();
+  const transaction = db.transaction(
+    BACKUP_STORES,
+    "readonly"
+  );
+
+  const done = transactionDone(transaction);
+  const backup = {
+    app: APP_NAME,
+    version: APP_VERSION,
+    databaseVersion: DATABASE_VERSION,
+    createdAt: now(),
+    data: {}
+  };
+
+  for (const name of BACKUP_STORES) {
+    backup.data[name] = await getAllFromStore(
+      transaction.objectStore(name)
     );
   }
 
-  return value;
+  await done;
+  return backup;
 }
 
-/* =========================================
-   NAVIGATION
-   ========================================= */
+function downloadBackup() {
+  createBackup().then(backup => {
+    const blob = new Blob(
+      [JSON.stringify(backup, null, 2)],
+      { type: "application/json" }
+    );
 
-const pageTitles = {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download =
+      "mein-getraenke-lager-sicherung-" +
+      new Date().toISOString().slice(0, 10) +
+      ".json";
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    URL.revokeObjectURL(url);
+  }).catch(showError);
+}
+
+async function restoreBackup(file) {
+  if (!file) throw new Error("Keine Sicherungsdatei ausgewählt.");
+
+  const text = await file.text();
+  let backup;
+
+  try {
+    backup = JSON.parse(text);
+  } catch (_) {
+    throw new Error("Die Datei ist keine gültige JSON-Sicherung.");
+  }
+
+  if (
+    !backup ||
+    backup.app !== APP_NAME ||
+    !backup.data ||
+    !BACKUP_STORES.every(name =>
+      Array.isArray(backup.data[name])
+    )
+  ) {
+    throw new Error(
+      "Die Datei ist keine passende Sicherung dieser App."
+    );
+  }
+
+  const confirmed = window.confirm(
+    "Achtung: Die Wiederherstellung ersetzt die aktuell " +
+    "gespeicherten Daten. Hast du vorher eine Sicherung erstellt?"
+  );
+
+  if (!confirmed) return false;
+
+  await runTransaction(
+    BACKUP_STORES,
+    "readwrite",
+    async tx => {
+      for (const name of BACKUP_STORES) {
+        const store = getStore(tx, name);
+        const existing = await getAllFromStore(store);
+
+        for (const record of existing) {
+          store.delete(
+            name === "settings" ? record.key : record.id
+          );
+        }
+
+        for (const record of backup.data[name]) {
+          store.put(record);
+        }
+      }
+
+      return true;
+    }
+  );
+
+  return true;
+}
+
+/* -----------------------------------------------------
+   MELDUNGEN
+   ----------------------------------------------------- */
+
+function showMessage(message) {
+  console.info(APP_NAME + ": " + message);
+
+  const target = document.getElementById("app-message");
+
+  if (target) {
+    target.textContent = message;
+    target.hidden = false;
+  } else {
+    window.alert(message);
+  }
+}
+
+function showError(error) {
+  const message = error?.message || String(error);
+  console.error(APP_NAME + ": " + message);
+
+  const target = document.getElementById("app-message");
+
+  if (target) {
+    target.textContent = message;
+    target.hidden = false;
+  } else {
+    window.alert(message);
+  }
+}
+
+/* -----------------------------------------------------
+   START UND NAVIGATION
+   ----------------------------------------------------- */
+
+const PAGE_TITLES = {
   articles: "Artikelverwaltung",
   stock: "Bestand und Lager",
   receipt: "Wareneingang",
@@ -187,102 +1399,113 @@ const pageTitles = {
   settings: "Einstellungen und Sicherung"
 };
 
-let previousPage = null;
-
-
 function showPage(page) {
-  const title = pageTitles[page];
-
-  if (!title) {
-    return;
-  }
-
-  previousPage = page;
-
+  const container = document.getElementById("page-container");
   const dashboard = document.querySelector(".dashboard");
   const welcome = document.querySelector(".welcome-section");
-  const container = document.getElementById("page-container");
   const content = document.getElementById("page-content");
 
-  if (!dashboard || !welcome || !container || !content) {
-    console.error("Ein benötigter Seitenbereich wurde nicht gefunden.");
-    return;
-  }
+  if (!PAGE_TITLES[page] || !container || !content) return;
 
-  dashboard.hidden = true;
-  welcome.hidden = true;
+  if (dashboard) dashboard.hidden = true;
+  if (welcome) welcome.hidden = true;
+
   container.hidden = false;
 
-  // Alle vorhandenen Inhaltsseiten zunächst ausblenden.
-  content.querySelectorAll(".app-page").forEach((section) => {
+  content.querySelectorAll(".app-page").forEach(section => {
     section.hidden = true;
   });
 
-  // Alte automatisch erzeugte Platzhalter entfernen.
-  const oldPlaceholder = content.querySelector("[data-generated-page]");
-  if (oldPlaceholder) {
-    oldPlaceholder.remove();
+  let section = document.getElementById(page + "-page");
+
+  if (!section) {
+    section = document.createElement("section");
+    section.id = page + "-page";
+    section.className = "app-page";
+    content.appendChild(section);
   }
 
-  // Prüfen, ob die gewünschte Seite bereits in der HTML-Datei existiert.
-  const pageElement = document.getElementById(`${page}-page`);
+  section.hidden = false;
 
-  if (pageElement) {
-    pageElement.hidden = false;
-  } else {
-    // Für noch nicht eingerichtete Bereiche einen Platzhalter anzeigen.
-    const placeholder = document.createElement("section");
-    placeholder.dataset.generatedPage = "true";
+  if (!section.dataset.initialized) {
+    section.innerHTML =
+      "<h2>" + PAGE_TITLES[page] + "</h2>" +
+      "<p>Die Bedienoberfläche wird im nächsten Schritt ergänzt.</p>";
 
-    const heading = document.createElement("h2");
-    heading.textContent = title;
-
-    const message = document.createElement("p");
-    message.textContent = "Dieser Bereich wird im nächsten Schritt eingerichtet.";
-
-    placeholder.appendChild(heading);
-    placeholder.appendChild(message);
-    content.appendChild(placeholder);
+    section.dataset.initialized = "true";
   }
 
-  // Artikelliste beim Öffnen aktualisieren.
   if (page === "articles") {
     renderArticleList();
   }
 }
 
-
 function showDashboard() {
+  const container = document.getElementById("page-container");
   const dashboard = document.querySelector(".dashboard");
   const welcome = document.querySelector(".welcome-section");
-  const container = document.getElementById("page-container");
 
-  if (!dashboard || !welcome || !container) {
-    return;
-  }
-
-  dashboard.hidden = false;
-  welcome.hidden = false;
-  container.hidden = true;
-
-  previousPage = null;
+  if (container) container.hidden = true;
+  if (dashboard) dashboard.hidden = false;
+  if (welcome) welcome.hidden = false;
 }
 
-/* =========================================
-   APP STARTEN
-   ========================================= */
+async function renderArticleList(searchText = "") {
+  const list = document.getElementById("article-list");
+  if (!list) return;
+
+  try {
+    const articles = await searchArticles(searchText);
+    list.replaceChildren();
+
+    if (articles.length === 0) {
+      const message = document.createElement("p");
+      message.textContent = "Noch keine passenden Artikel vorhanden.";
+      list.appendChild(message);
+      return;
+    }
+
+    for (const article of articles) {
+      const card = document.createElement("article");
+      card.className = "article-card";
+
+      const title = document.createElement("h3");
+      title.textContent = article.name;
+      card.appendChild(title);
+
+      const details = document.createElement("p");
+      details.textContent = [
+        article.brand,
+        article.category,
+        article.location
+      ].filter(Boolean).join(" · ");
+
+      card.appendChild(details);
+
+      const stock = document.createElement("p");
+      stock.textContent = "Bestand: " + article.stock + " Stück";
+      card.appendChild(stock);
+
+      if (article.stock <= article.minimumStock) {
+        const warning = document.createElement("p");
+        warning.className = "stock-warning";
+        warning.textContent =
+          "⚠ Mindestbestand erreicht oder unterschritten";
+        card.appendChild(warning);
+      }
+
+      list.appendChild(card);
+    }
+  } catch (error) {
+    showError(error);
+  }
+}
 
 async function startApp() {
   try {
     await openDatabase();
-    
-    setupArticleSearch();
-    
-    console.info(
-      APP_NAME + " Version " + APP_VERSION + " gestartet."
-    );
 
-    document.querySelectorAll("[data-page]").forEach((button) => {
+    document.querySelectorAll("[data-page]").forEach(button => {
       button.addEventListener("click", () => {
         showPage(button.dataset.page);
       });
@@ -294,1559 +1517,89 @@ async function startApp() {
       backButton.addEventListener("click", showDashboard);
     }
 
-  } catch (error) {
-    console.error("App konnte nicht gestartet werden:", error);
+    const searchInput = document.getElementById("article-search");
 
-    alert(
-      "Die lokale Datenbank konnte nicht geöffnet werden. " +
-      "Bitte lade die App erneut."
-    );
+    if (searchInput) {
+      searchInput.addEventListener("input", () => {
+        renderArticleList(searchInput.value);
+      });
+    }
+
+    if ("serviceWorker" in navigator && location.protocol === "https:") {
+      navigator.serviceWorker.register("./sw.js").catch(error => {
+        console.warn("Offline-Funktion konnte nicht gestartet werden:", error);
+      });
+    }
+
+    console.info(APP_NAME + " wurde gestartet.");
+  } catch (error) {
+    showError(error);
   }
 }
+
+/* -----------------------------------------------------
+   ÖFFENTLICHE APP-FUNKTIONEN
+   ----------------------------------------------------- */
+
+window.App = {
+  APP_NAME,
+  APP_VERSION,
+
+  openDatabase,
+
+  saveArticle,
+  getArticle,
+  getAllArticles,
+  searchArticles,
+  archiveArticle,
+
+  saveSupplier,
+  getSupplier,
+  getAllSuppliers,
+  assignSupplierToArticle,
+
+  postStockMovement,
+  getAllMovements,
+  getMovementsForArticle,
+
+  createEvent,
+  getEvent,
+  getAllEvents,
+  issueToEvent,
+  returnFromEvent,
+  recordEventConsumption,
+  recordEventDamage,
+  recordEventLoss,
+  calculateEventOpen,
+  archiveEvent,
+
+  createConsignment,
+  getConsignment,
+  getAllConsignments,
+  issueToConsignment,
+  recordConsignmentSold,
+  returnFromConsignment,
+  calculateConsignmentOpen,
+  closeConsignment,
+
+  saveEquipment,
+  getAllEquipment,
+  updateEquipmentStatus,
+
+  getStatistics,
+
+  createBackup,
+  downloadBackup,
+  restoreBackup,
+
+  showPage,
+  showDashboard,
+  showMessage,
+  showError
+};
 
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", startApp);
 } else {
   startApp();
-}
-
-/* =========================================
-   OFFLINE-FUNKTION AKTIVIEREN
-   ========================================= */
-
-if ("serviceWorker" in navigator &&
-    location.protocol === "https:") {
-
-  window.addEventListener("load", () => {
-    navigator.serviceWorker
-      .register("./sw.js")
-      .then(() => {
-        console.info("Offline-Funktion wurde registriert.");
-      })
-      .catch((error) => {
-        console.error(
-          "Offline-Funktion konnte nicht gestartet werden:",
-          error
-        );
-      });
-  });
-}
-
-/* =========================================
-   ARTIKELVERWALTUNG
-   ========================================= */
-
-/* Datenbank-Anfragen sicher ausführen */
-
-function requestResult(request) {
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-/* Artikel prüfen */
-
-function validateArticle(article) {
-  if (!article || typeof article !== "object") {
-    throw new Error("Ungültige Artikeldaten.");
-  }
-
-  const name = String(article.name || "").trim();
-
-  if (!name) {
-    throw new Error("Bitte einen Artikelnamen eingeben.");
-  }
-
-  const stock = Number(article.stock ?? 0);
-  const minimumStock = Number(article.minimumStock ?? 0);
-
-  if (
-    !Number.isSafeInteger(stock) ||
-    stock < 0 ||
-    !Number.isSafeInteger(minimumStock) ||
-    minimumStock < 0
-  ) {
-    throw new Error("Bestand und Mindestbestand müssen ganze Zahlen sein.");
-  }
-
-  const packSizes = article.packSizes ?? [];
-
-  if (!Array.isArray(packSizes)) {
-    throw new Error("Die Gebindegrößen sind ungültig.");
-  }
-
-  for (const pack of packSizes) {
-    if (
-      !pack.name ||
-      !Number.isSafeInteger(Number(pack.piecesPerPack)) ||
-      Number(pack.piecesPerPack) <= 0
-    ) {
-      throw new Error(
-        "Jede Gebindegröße benötigt einen Namen und eine ganze Stückzahl."
-      );
-    }
-  }
-
-  return {
-    ...article,
-    name,
-    brand: String(article.brand || "").trim(),
-    articleNumber: String(article.articleNumber || "").trim(),
-    ean: String(article.ean || "").trim(),
-    category: String(article.category || "").trim(),
-    stock,
-    minimumStock,
-    packSizes: packSizes.map((pack) => ({
-      name: String(pack.name).trim(),
-      piecesPerPack: Number(pack.piecesPerPack)
-    })),
-    supplierIds: Array.isArray(article.supplierIds)
-      ? article.supplierIds
-      : [],
-    updatedAt: currentDateTime()
-  };
-}
-
-/* Neuen Artikel anlegen oder bestehenden ändern */
-
-async function saveArticle(articleData) {
-  const article = validateArticle(articleData);
-
-  const transaction = databaseTransaction(
-    ["articles"],
-    "readwrite"
-  );
-
-  const store = transaction.objectStore("articles");
-
-  const request = article.id
-    ? store.put(article)
-    : store.add({
-        ...article,
-        createdAt: currentDateTime()
-      });
-
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => {
-      const savedId = request.result;
-
-      transaction.oncomplete = () => resolve(savedId);
-    };
-
-    request.onerror = () => reject(request.error);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
-}
-
-/* Alle Artikel abrufen */
-
-async function getAllArticles() {
-  const transaction = databaseTransaction(
-    ["articles"],
-    "readonly"
-  );
-
-  const request = transaction
-    .objectStore("articles")
-    .getAll();
-
-  const articles = await requestResult(request);
-
-  return articles.sort((a, b) =>
-    a.name.localeCompare(b.name, "de")
-  );
-}
-
-/* Einzelnen Artikel abrufen */
-
-async function getArticle(articleId) {
-  const transaction = databaseTransaction(
-    ["articles"],
-    "readonly"
-  );
-
-  const request = transaction
-    .objectStore("articles")
-    .get(Number(articleId));
-
-  return requestResult(request);
-}
-
-/* Artikel nur bei Bestand null löschen */
-
-async function deleteArticle(articleId) {
-  const transaction = databaseTransaction(
-    ["articles"],
-    "readwrite"
-  );
-
-  const store = transaction.objectStore("articles");
-  const request = store.get(Number(articleId));
-
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => {
-      const article = request.result;
-
-      if (!article) {
-        transaction.abort();
-        reject(new Error("Artikel wurde nicht gefunden."));
-        return;
-      }
-
-      if (article.stock !== 0) {
-        transaction.abort();
-        reject(
-          new Error("Artikel kann nur bei Bestand null gelöscht werden.")
-        );
-        return;
-      }
-
-      store.delete(Number(articleId));
-    };
-
-    transaction.oncomplete = () => resolve(true);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => {
-      reject(transaction.error || new Error("Löschen abgebrochen."));
-    };
-  });
-}
-
-/* =========================================
-   LIEFERANTENVERWALTUNG
-   ========================================= */
-
-/* Lieferanten speichern */
-
-async function saveSupplier(supplierData) {
-  if (!supplierData || typeof supplierData !== "object") {
-    throw new Error("Ungültige Lieferantendaten.");
-  }
-
-  const name = String(supplierData.name || "").trim();
-
-  if (!name) {
-    throw new Error("Bitte einen Lieferantennamen eingeben.");
-  }
-
-  const supplier = {
-    ...supplierData,
-    name,
-    contactPerson: String(supplierData.contactPerson || "").trim(),
-    phone: String(supplierData.phone || "").trim(),
-    email: String(supplierData.email || "").trim(),
-    updatedAt: currentDateTime()
-  };
-
-  const transaction = databaseTransaction(
-    ["suppliers"],
-    "readwrite"
-  );
-
-  const store = transaction.objectStore("suppliers");
-
-  const request = supplier.id
-    ? store.put(supplier)
-    : store.add({
-        ...supplier,
-        createdAt: currentDateTime()
-      });
-
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => {
-      const savedId = request.result;
-
-      transaction.oncomplete = () => resolve(savedId);
-    };
-
-    request.onerror = () => reject(request.error);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
-}
-
-/* Alle Lieferanten abrufen */
-
-async function getAllSuppliers() {
-  const transaction = databaseTransaction(
-    ["suppliers"],
-    "readonly"
-  );
-
-  const request = transaction
-    .objectStore("suppliers")
-    .getAll();
-
-  const suppliers = await requestResult(request);
-
-  return suppliers.sort((a, b) =>
-    a.name.localeCompare(b.name, "de")
-  );
-}
-
-/* Einzelnen Lieferanten abrufen */
-
-async function getSupplier(supplierId) {
-  const transaction = databaseTransaction(
-    ["suppliers"],
-    "readonly"
-  );
-
-  const request = transaction
-    .objectStore("suppliers")
-    .get(Number(supplierId));
-
-  return requestResult(request);
-}
-
-/* Lieferant einem Artikel zuordnen */
-
-async function assignSupplierToArticle(articleId, supplierId, preferred = false) {
-  const transaction = databaseTransaction(
-    ["articles", "suppliers"],
-    "readwrite"
-  );
-
-  const articles = transaction.objectStore("articles");
-  const suppliers = transaction.objectStore("suppliers");
-
-  const articleRequest = articles.get(Number(articleId));
-  const supplierRequest = suppliers.get(Number(supplierId));
-
-  return new Promise((resolve, reject) => {
-    let article = null;
-    let supplier = null;
-
-    let articleLoaded = false;
-    let supplierLoaded = false;
-
-    function updateWhenReady() {
-      if (!articleLoaded || !supplierLoaded) {
-        return;
-      }
-
-      if (!article || !supplier) {
-        transaction.abort();
-        reject(new Error("Artikel oder Lieferant wurde nicht gefunden."));
-        return;
-      }
-
-      article.supplierIds = Array.isArray(article.supplierIds)
-        ? article.supplierIds
-        : [];
-
-      if (!article.supplierIds.includes(supplier.id)) {
-        article.supplierIds.push(supplier.id);
-      }
-
-      if (preferred) {
-        article.preferredSupplierId = supplier.id;
-      }
-
-      article.updatedAt = currentDateTime();
-
-      articles.put(article);
-    }
-
-    articleRequest.onsuccess = () => {
-      article = articleRequest.result;
-      articleLoaded = true;
-      updateWhenReady();
-    };
-
-    supplierRequest.onsuccess = () => {
-      supplier = supplierRequest.result;
-      supplierLoaded = true;
-      updateWhenReady();
-    };
-
-    articleRequest.onerror = () => reject(articleRequest.error);
-    supplierRequest.onerror = () => reject(supplierRequest.error);
-
-    transaction.oncomplete = () => resolve(true);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => {
-      reject(transaction.error || new Error("Zuordnung abgebrochen."));
-    };
-  });
-}
-
-/* Bevorzugten Lieferanten festlegen */
-
-async function setPreferredSupplier(articleId, supplierId) {
-  return assignSupplierToArticle(articleId, supplierId, true);
-}
-
-/* =========================================
-   LAGERBUCHUNGEN
-   ========================================= */
-
-/*
-  Jede Buchung benötigt einen bookingKey.
-  Dieser Schlüssel muss für denselben Buchungsvorgang
-  bei einem erneuten Absendeversuch gleich bleiben.
-*/
-
-async function postStockMovement(data) {
-  if (!data || typeof data !== "object") {
-    throw new Error("Ungültige Buchungsdaten.");
-  }
-
-  if (!data.bookingKey || typeof data.bookingKey !== "string") {
-    throw new Error("Der Buchungsschlüssel fehlt.");
-  }
-
-  const quantity = validateWholeQuantity(data.quantity);
-
-  const directions = {
-    goods_receipt: 1,
-    shop_sale: -1,
-    internal_removal: -1,
-    breakage: -1,
-    return: 1
-  };
-
-  let direction = directions[data.type];
-
-  if (data.type === "stock_correction") {
-    if (data.direction === "increase") {
-      direction = 1;
-    } else if (data.direction === "decrease") {
-      direction = -1;
-    } else {
-      throw new Error(
-        "Bitte Erhöhung oder Verringerung auswählen."
-      );
-    }
-  }
-
-  if (direction === undefined) {
-    throw new Error("Unbekannte Buchungsart.");
-  }
-
-  const transaction = databaseTransaction(
-    ["articles", "movements"],
-    "readwrite"
-  );
-
-  const articles = transaction.objectStore("articles");
-  const movements = transaction.objectStore("movements");
-
-  const articleRequest = articles.get(Number(data.articleId));
-
-  return new Promise((resolve, reject) => {
-    let failure = null;
-    let newStockResult = null;
-
-    articleRequest.onsuccess = () => {
-      const article = articleRequest.result;
-
-      if (!article) {
-        failure = new Error("Artikel wurde nicht gefunden.");
-        transaction.abort();
-        return;
-      }
-
-      const currentStock = Number(article.stock);
-
-      if (!Number.isSafeInteger(currentStock) || currentStock < 0) {
-        failure = new Error("Der vorhandene Bestand ist ungültig.");
-        transaction.abort();
-        return;
-      }
-
-      const newStock = currentStock + direction * quantity;
-      newStockResult = newStock;
-      
-      if (!Number.isSafeInteger(newStock) || newStock < 0) {
-        failure = new Error(
-          "Nicht genügend Bestand für diese Buchung."
-        );
-        transaction.abort();
-        return;
-      }
-
-      if (newStock > Number.MAX_SAFE_INTEGER) {
-        failure = new Error("Der neue Bestand ist zu groß.");
-        transaction.abort();
-        return;
-      }
-
-      const movement = {
-        articleId: article.id,
-        type: data.type,
-        quantity,
-        direction,
-        oldStock: currentStock,
-        newStock,
-        date: currentDateTime(),
-        bookingKey: data.bookingKey,
-        note: String(data.note || "").trim()
-      };
-
-      article.stock = newStock;
-      article.updatedAt = currentDateTime();
-
-      articles.put(article);
-
-      movements.add(movement);
-    };
-
-    articleRequest.onerror = () => {
-      failure = articleRequest.error;
-      transaction.abort();
-    };
-
-    transaction.oncomplete = () => {
-  resolve({
-    success: true,
-    newStock: newStockResult
-  });
-};
-
-    transaction.onabort = () => {
-      if (failure) {
-        reject(failure);
-      } else {
-        reject(
-          new Error(
-            "Buchung bereits vorhanden oder Buchung fehlgeschlagen."
-          )
-        );
-      }
-    };
-
-    transaction.onerror = () => {
-      if (transaction.error) {
-        failure = transaction.error;
-      }
-    };
-  });
-}
-
-/* =========================================
-   BUCHUNGSSCHLÜSSEL VORBEREITEN
-   ========================================= */
-
-/*
-  Einmal pro neuem Buchungsvorgang erzeugen.
-  Bei einem erneuten Absendeversuch denselben
-  Schlüssel wiederverwenden.
-*/
-
-function prepareBookingKey() {
-  return createBookingKey();
-}
-
-/* =========================================
-   BEWEGUNGEN ABRUFEN
-   ========================================= */
-
-async function getAllMovements() {
-  const transaction = databaseTransaction(
-    ["movements"],
-    "readonly"
-  );
-
-  const request = transaction
-    .objectStore("movements")
-    .getAll();
-
-  const movements = await requestResult(request);
-
-  return movements.sort((a, b) =>
-    b.date.localeCompare(a.date)
-  );
-}
-
-async function getMovementsForArticle(articleId) {
-  const transaction = databaseTransaction(
-    ["movements"],
-    "readonly"
-  );
-
-  const request = transaction
-    .objectStore("movements")
-    .index("articleId")
-    .getAll(Number(articleId));
-
-  const movements = await requestResult(request);
-
-  return movements.sort((a, b) =>
-    b.date.localeCompare(a.date)
-  );
-}
-
-/* =========================================
-   VERANSTALTUNGSVERWALTUNG
-   ========================================= */
-
-/* Neue Veranstaltung anlegen */
-
-async function createEvent(eventData) {
-  if (!eventData || typeof eventData !== "object") {
-    throw new Error("Ungültige Veranstaltungsdaten.");
-  }
-
-  const name = String(eventData.name || "").trim();
-
-  if (!name) {
-    throw new Error("Bitte einen Veranstaltungsnamen eingeben.");
-  }
-
-  const event = {
-    name,
-    date: String(eventData.date || ""),
-    location: String(eventData.location || "").trim(),
-    notes: String(eventData.notes || "").trim(),
-    status: "active",
-    items: {},
-    createdAt: currentDateTime(),
-    updatedAt: currentDateTime()
-  };
-
-  const transaction = databaseTransaction(
-    ["events"],
-    "readwrite"
-  );
-
-  const request = transaction
-    .objectStore("events")
-    .add(event);
-
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => {
-      const eventId = request.result;
-
-      transaction.oncomplete = () => resolve(eventId);
-    };
-
-    request.onerror = () => reject(request.error);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
-}
-
-/* Alle Veranstaltungen abrufen */
-
-async function getAllEvents() {
-  const transaction = databaseTransaction(
-    ["events"],
-    "readonly"
-  );
-
-  const request = transaction
-    .objectStore("events")
-    .getAll();
-
-  const events = await requestResult(request);
-
-  return events.sort((a, b) =>
-    String(b.date).localeCompare(String(a.date))
-  );
-}
-
-/* Einzelne Veranstaltung abrufen */
-
-async function getEvent(eventId) {
-  const transaction = databaseTransaction(
-    ["events"],
-    "readonly"
-  );
-
-  const request = transaction
-    .objectStore("events")
-    .get(Number(eventId));
-
-  return requestResult(request);
-}
-
-/* Getränke aus dem Lager für eine Veranstaltung ausgeben */
-
-async function issueToEvent(eventId, articleId, quantity, bookingKey) {
-  const amount = validateWholeQuantity(quantity);
-
-  if (!bookingKey || typeof bookingKey !== "string") {
-    throw new Error("Der Buchungsschlüssel fehlt.");
-  }
-
-  const transaction = databaseTransaction(
-    ["events", "articles", "movements"],
-    "readwrite"
-  );
-
-  const events = transaction.objectStore("events");
-  const articles = transaction.objectStore("articles");
-  const movements = transaction.objectStore("movements");
-
-  const eventRequest = events.get(Number(eventId));
-  const articleRequest = articles.get(Number(articleId));
-
-  return new Promise((resolve, reject) => {
-    let event = null;
-    let article = null;
-    let eventLoaded = false;
-    let articleLoaded = false;
-    let failure = null;
-    let newStock = null;
-
-    function processIssue() {
-      if (!eventLoaded || !articleLoaded) return;
-
-      if (!event || !article) {
-        failure = new Error("Veranstaltung oder Artikel nicht gefunden.");
-        transaction.abort();
-        return;
-      }
-
-      if (event.status !== "active") {
-        failure = new Error("Diese Veranstaltung ist nicht mehr aktiv.");
-        transaction.abort();
-        return;
-      }
-
-      if (article.stock < amount) {
-        failure = new Error("Nicht genügend Lagerbestand.");
-        transaction.abort();
-        return;
-      }
-
-      event.items = event.items || {};
-
-      const key = String(article.id);
-      const item = event.items[key] || {
-        articleId: article.id,
-        issued: 0,
-        returned: 0,
-        damaged: 0
-      };
-
-      item.issued += amount;
-      event.items[key] = item;
-
-      newStock = article.stock - amount;
-      article.stock = newStock;
-
-      event.updatedAt = currentDateTime();
-      article.updatedAt = currentDateTime();
-
-      events.put(event);
-      articles.put(article);
-
-      movements.add({
-        articleId: article.id,
-        type: "event_issue",
-        eventId: event.id,
-        quantity: amount,
-        direction: -1,
-        oldStock: newStock + amount,
-        newStock,
-        date: currentDateTime(),
-        bookingKey,
-        note: "Ausgabe für Veranstaltung: " + event.name
-      });
-    }
-
-    eventRequest.onsuccess = () => {
-      event = eventRequest.result;
-      eventLoaded = true;
-      processIssue();
-    };
-
-    articleRequest.onsuccess = () => {
-      article = articleRequest.result;
-      articleLoaded = true;
-      processIssue();
-    };
-
-    eventRequest.onerror = () => {
-      failure = eventRequest.error;
-      transaction.abort();
-    };
-
-    articleRequest.onerror = () => {
-      failure = articleRequest.error;
-      transaction.abort();
-    };
-
-    transaction.oncomplete = () => {
-      resolve({ success: true, newStock });
-    };
-
-    transaction.onabort = () => {
-      reject(
-        failure || transaction.error ||
-        new Error("Ausgabe fehlgeschlagen oder bereits gebucht.")
-      );
-    };
-
-    transaction.onerror = () => {
-      failure = transaction.error;
-    };
-  });
-}
-
-/* Rückgabe von einer Veranstaltung ins Lager buchen */
-
-async function returnFromEvent(eventId, articleId, quantity, bookingKey) {
-  const amount = validateWholeQuantity(quantity);
-
-  if (!bookingKey || typeof bookingKey !== "string") {
-    throw new Error("Der Buchungsschlüssel fehlt.");
-  }
-
-  const transaction = databaseTransaction(
-    ["events", "articles", "movements"],
-    "readwrite"
-  );
-
-  const events = transaction.objectStore("events");
-  const articles = transaction.objectStore("articles");
-  const movements = transaction.objectStore("movements");
-
-  const eventRequest = events.get(Number(eventId));
-  const articleRequest = articles.get(Number(articleId));
-
-  return new Promise((resolve, reject) => {
-    let event = null;
-    let article = null;
-    let eventLoaded = false;
-    let articleLoaded = false;
-    let failure = null;
-    let newStock = null;
-
-    function processReturn() {
-      if (!eventLoaded || !articleLoaded) return;
-
-      if (!event || !article) {
-        failure = new Error("Veranstaltung oder Artikel nicht gefunden.");
-        transaction.abort();
-        return;
-      }
-
-      event.items = event.items || {};
-
-      const key = String(article.id);
-      const item = event.items[key];
-
-      if (!item || item.issued - item.returned < amount) {
-        failure = new Error(
-          "Es können nicht mehr Getränke zurückgegeben werden, als ausgegeben wurden."
-        );
-        transaction.abort();
-        return;
-      }
-
-      newStock = article.stock + amount;
-
-      if (!Number.isSafeInteger(newStock)) {
-        failure = new Error("Der neue Bestand ist zu groß.");
-        transaction.abort();
-        return;
-      }
-
-      item.returned += amount;
-      article.stock = newStock;
-
-      event.updatedAt = currentDateTime();
-      article.updatedAt = currentDateTime();
-
-      events.put(event);
-      articles.put(article);
-
-      movements.add({
-        articleId: article.id,
-        type: "event_return",
-        eventId: event.id,
-        quantity: amount,
-        direction: 1,
-        oldStock: newStock - amount,
-        newStock,
-        date: currentDateTime(),
-        bookingKey,
-        note: "Rückgabe von Veranstaltung: " + event.name
-      });
-    }
-
-    eventRequest.onsuccess = () => {
-      event = eventRequest.result;
-      eventLoaded = true;
-      processReturn();
-    };
-
-    articleRequest.onsuccess = () => {
-      article = articleRequest.result;
-      articleLoaded = true;
-      processReturn();
-    };
-
-    eventRequest.onerror = () => {
-      failure = eventRequest.error;
-      transaction.abort();
-    };
-
-    articleRequest.onerror = () => {
-      failure = articleRequest.error;
-      transaction.abort();
-    };
-
-    transaction.oncomplete = () => {
-      resolve({ success: true, newStock });
-    };
-
-    transaction.onabort = () => {
-      reject(
-        failure || transaction.error ||
-        new Error("Rückgabe fehlgeschlagen oder bereits gebucht.")
-      );
-    };
-
-    transaction.onerror = () => {
-      failure = transaction.error;
-    };
-  });
-}
-
-/* Verbrauch einer Veranstaltung berechnen */
-
-function calculateEventConsumption(event, articleId) {
-  const item = event?.items?.[String(articleId)];
-
-  if (!item) return 0;
-
-  return item.issued - item.returned;
-}
-
-/* Veranstaltung archivieren */
-
-async function archiveEvent(eventId) {
-  const transaction = databaseTransaction(
-    ["events"],
-    "readwrite"
-  );
-
-  const store = transaction.objectStore("events");
-  const request = store.get(Number(eventId));
-
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => {
-      const event = request.result;
-
-      if (!event) {
-        transaction.abort();
-        reject(new Error("Veranstaltung nicht gefunden."));
-        return;
-      }
-
-      event.status = "archived";
-      event.updatedAt = currentDateTime();
-
-      store.put(event);
-    };
-
-    transaction.oncomplete = () => resolve(true);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
-}
-
-/* =========================================
-   KOMMISSIONSVERWALTUNG
-   ========================================= */
-
-/* Neue Kommission anlegen */
-
-async function createConsignment(data) {
-  const name = String(data?.name || "").trim();
-
-  if (!name) {
-    throw new Error("Bitte einen Namen für die Kommission eingeben.");
-  }
-
-  const consignment = {
-    name,
-    recipient: String(data.recipient || "").trim(),
-    date: String(data.date || ""),
-    notes: String(data.notes || "").trim(),
-    status: "active",
-    items: {},
-    createdAt: currentDateTime(),
-    updatedAt: currentDateTime()
-  };
-
-  const transaction = databaseTransaction(
-    ["consignments"],
-    "readwrite"
-  );
-
-  const request = transaction
-    .objectStore("consignments")
-    .add(consignment);
-
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => {
-      const id = request.result;
-      transaction.oncomplete = () => resolve(id);
-    };
-
-    request.onerror = () => reject(request.error);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
-}
-
-/* Alle Kommissionen abrufen */
-
-async function getAllConsignments() {
-  const transaction = databaseTransaction(
-    ["consignments"],
-    "readonly"
-  );
-
-  const request = transaction
-    .objectStore("consignments")
-    .getAll();
-
-  const results = await requestResult(request);
-
-  return results.sort((a, b) =>
-    String(b.date).localeCompare(String(a.date))
-  );
-}
-
-/* Einzelne Kommission abrufen */
-
-async function getConsignment(id) {
-  const transaction = databaseTransaction(
-    ["consignments"],
-    "readonly"
-  );
-
-  const request = transaction
-    .objectStore("consignments")
-    .get(Number(id));
-
-  return requestResult(request);
-}
-
-/* Getränke für eine Kommission ausgeben */
-
-async function issueToConsignment(
-  consignmentId,
-  articleId,
-  quantity,
-  bookingKey
-) {
-  const amount = validateWholeQuantity(quantity);
-
-  if (!bookingKey || typeof bookingKey !== "string") {
-    throw new Error("Der Buchungsschlüssel fehlt.");
-  }
-
-  const transaction = databaseTransaction(
-    ["consignments", "articles", "movements"],
-    "readwrite"
-  );
-
-  const consignments = transaction.objectStore("consignments");
-  const articles = transaction.objectStore("articles");
-  const movements = transaction.objectStore("movements");
-
-  const consignmentRequest = consignments.get(Number(consignmentId));
-  const articleRequest = articles.get(Number(articleId));
-
-  return new Promise((resolve, reject) => {
-    let consignment;
-    let article;
-    let consignmentLoaded = false;
-    let articleLoaded = false;
-    let failure = null;
-    let newStock;
-
-    function processIssue() {
-      if (!consignmentLoaded || !articleLoaded) return;
-
-      if (!consignment || !article) {
-        failure = new Error("Kommission oder Artikel nicht gefunden.");
-        transaction.abort();
-        return;
-      }
-
-      if (consignment.status !== "active") {
-        failure = new Error("Diese Kommission ist nicht mehr aktiv.");
-        transaction.abort();
-        return;
-      }
-
-      if (article.stock < amount) {
-        failure = new Error("Nicht genügend Lagerbestand.");
-        transaction.abort();
-        return;
-      }
-
-      consignment.items = consignment.items || {};
-
-      const key = String(article.id);
-      const item = consignment.items[key] || {
-        articleId: article.id,
-        issued: 0,
-        sold: 0,
-        returned: 0
-      };
-
-      item.issued += amount;
-      consignment.items[key] = item;
-
-      newStock = article.stock - amount;
-      article.stock = newStock;
-
-      article.updatedAt = currentDateTime();
-      consignment.updatedAt = currentDateTime();
-
-      articles.put(article);
-      consignments.put(consignment);
-
-      movements.add({
-        articleId: article.id,
-        type: "consignment_issue",
-        consignmentId: consignment.id,
-        quantity: amount,
-        direction: -1,
-        oldStock: newStock + amount,
-        newStock,
-        date: currentDateTime(),
-        bookingKey,
-        note: "Kommissionsausgabe: " + consignment.name
-      });
-    }
-
-    consignmentRequest.onsuccess = () => {
-      consignment = consignmentRequest.result;
-      consignmentLoaded = true;
-      processIssue();
-    };
-
-    articleRequest.onsuccess = () => {
-      article = articleRequest.result;
-      articleLoaded = true;
-      processIssue();
-    };
-
-    consignmentRequest.onerror = () => {
-      failure = consignmentRequest.error;
-      transaction.abort();
-    };
-
-    articleRequest.onerror = () => {
-      failure = articleRequest.error;
-      transaction.abort();
-    };
-
-    transaction.oncomplete = () => resolve({
-      success: true,
-      newStock
-    });
-
-    transaction.onabort = () => reject(
-      failure || transaction.error ||
-      new Error("Kommissionsausgabe fehlgeschlagen.")
-    );
-
-    transaction.onerror = () => {
-      failure = transaction.error;
-    };
-  });
-}
-
-/* Verkauf oder Verbrauch innerhalb der Kommission erfassen */
-
-async function recordConsignmentSold(
-  consignmentId,
-  articleId,
-  quantity
-) {
-  const amount = validateWholeQuantity(quantity);
-
-  const transaction = databaseTransaction(
-    ["consignments"],
-    "readwrite"
-  );
-
-  const store = transaction.objectStore("consignments");
-  const request = store.get(Number(consignmentId));
-
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => {
-      const consignment = request.result;
-
-      if (!consignment || consignment.status !== "active") {
-        transaction.abort();
-        reject(new Error("Aktive Kommission nicht gefunden."));
-        return;
-      }
-
-      const item = consignment.items?.[String(articleId)];
-
-      if (!item || item.issued - item.sold - item.returned < amount) {
-        transaction.abort();
-        reject(new Error("Die Menge ist größer als der offene Bestand."));
-        return;
-      }
-
-      item.sold += amount;
-      consignment.updatedAt = currentDateTime();
-
-      store.put(consignment);
-    };
-
-    request.onerror = () => reject(request.error);
-
-    transaction.oncomplete = () => resolve(true);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
-}
-
-/* Nicht benötigte Getränke zurücknehmen */
-
-async function returnFromConsignment(
-  consignmentId,
-  articleId,
-  quantity,
-  bookingKey
-) {
-  const amount = validateWholeQuantity(quantity);
-
-  if (!bookingKey || typeof bookingKey !== "string") {
-    throw new Error("Der Buchungsschlüssel fehlt.");
-  }
-
-  const transaction = databaseTransaction(
-    ["consignments", "articles", "movements"],
-    "readwrite"
-  );
-
-  const consignments = transaction.objectStore("consignments");
-  const articles = transaction.objectStore("articles");
-  const movements = transaction.objectStore("movements");
-
-  const consignmentRequest = consignments.get(Number(consignmentId));
-  const articleRequest = articles.get(Number(articleId));
-
-  return new Promise((resolve, reject) => {
-    let consignment;
-    let article;
-    let consignmentLoaded = false;
-    let articleLoaded = false;
-    let failure = null;
-    let newStock;
-
-    function processReturn() {
-      if (!consignmentLoaded || !articleLoaded) return;
-
-      if (!consignment || !article) {
-        failure = new Error("Kommission oder Artikel nicht gefunden.");
-        transaction.abort();
-        return;
-      }
-
-      const item = consignment.items?.[String(article.id)];
-
-      if (!item || item.issued - item.sold - item.returned < amount) {
-        failure = new Error("Zu viele Getränke zur Rückgabe angegeben.");
-        transaction.abort();
-        return;
-      }
-
-      newStock = article.stock + amount;
-
-      if (!Number.isSafeInteger(newStock)) {
-        failure = new Error("Der neue Bestand ist zu groß.");
-        transaction.abort();
-        return;
-      }
-
-      item.returned += amount;
-      article.stock = newStock;
-
-      article.updatedAt = currentDateTime();
-      consignment.updatedAt = currentDateTime();
-
-      articles.put(article);
-      consignments.put(consignment);
-
-      movements.add({
-        articleId: article.id,
-        type: "consignment_return",
-        consignmentId: consignment.id,
-        quantity: amount,
-        direction: 1,
-        oldStock: newStock - amount,
-        newStock,
-        date: currentDateTime(),
-        bookingKey,
-        note: "Kommissionsrückgabe: " + consignment.name
-      });
-    }
-
-    consignmentRequest.onsuccess = () => {
-      consignment = consignmentRequest.result;
-      consignmentLoaded = true;
-      processReturn();
-    };
-
-    articleRequest.onsuccess = () => {
-      article = articleRequest.result;
-      articleLoaded = true;
-      processReturn();
-    };
-
-    consignmentRequest.onerror = () => {
-      failure = consignmentRequest.error;
-      transaction.abort();
-    };
-
-    articleRequest.onerror = () => {
-      failure = articleRequest.error;
-      transaction.abort();
-    };
-
-    transaction.oncomplete = () => resolve({
-      success: true,
-      newStock
-    });
-
-    transaction.onabort = () => reject(
-      failure || transaction.error ||
-      new Error("Kommissionsrückgabe fehlgeschlagen.")
-    );
-
-    transaction.onerror = () => {
-      failure = transaction.error;
-    };
-  });
-}
-
-/* Offene Menge einer Kommission berechnen */
-
-function calculateConsignmentOpen(consignment, articleId) {
-  const item = consignment?.items?.[String(articleId)];
-
-  if (!item) return 0;
-
-  return item.issued - item.sold - item.returned;
-}
-
-/* Kommission abschließen */
-
-async function closeConsignment(consignmentId) {
-  const transaction = databaseTransaction(
-    ["consignments"],
-    "readwrite"
-  );
-
-  const store = transaction.objectStore("consignments");
-  const request = store.get(Number(consignmentId));
-
-  return new Promise((resolve, reject) => {
-    request.onsuccess = () => {
-      const consignment = request.result;
-
-      if (!consignment) {
-        transaction.abort();
-        reject(new Error("Kommission nicht gefunden."));
-        return;
-      }
-
-      const hasOpenItems = Object.values(consignment.items || {})
-        .some(item =>
-          item.issued - item.sold - item.returned !== 0
-        );
-
-      if (hasOpenItems) {
-        transaction.abort();
-        reject(new Error(
-          "Die Kommission hat noch offene Mengen. " +
-          "Bitte zuerst alle Mengen klären."
-        ));
-        return;
-      }
-
-      consignment.status = "closed";
-      consignment.updatedAt = currentDateTime();
-
-      store.put(consignment);
-    };
-
-    request.onerror = () => reject(request.error);
-
-    transaction.oncomplete = () => resolve(true);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
-  });
-}
-// ==========================================
-// ANLAGENVERWALTUNG
-// ==========================================
-
-async function saveEquipment(equipmentData) {
-  const db = await openDatabase();
-
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(["equipment"], "readwrite");
-    const store = transaction.objectStore("equipment");
-
-    const equipment = {
-      id: equipmentData.id || undefined,
-      name: equipmentData.name.trim(),
-      type: equipmentData.type || "",
-      location: equipmentData.location || "",
-      status: equipmentData.status || "available",
-      eventId: equipmentData.eventId || null,
-      issueDate: equipmentData.issueDate || null,
-      returnDate: equipmentData.returnDate || null,
-      notes: equipmentData.notes || "",
-      updatedAt: new Date().toISOString()
-    };
-
-    const request = equipment.id
-      ? store.put(equipment)
-      : store.add(equipment);
-
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-
-    transaction.onabort = () =>
-      reject(transaction.error || new Error("Anlage konnte nicht gespeichert werden."));
-  });
-}
-
-async function getAllEquipment() {
-  const db = await openDatabase();
-
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(["equipment"], "readonly");
-    const request = transaction.objectStore("equipment").getAll();
-
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-async function deleteEquipment(id) {
-  const db = await openDatabase();
-
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(["equipment"], "readwrite");
-    transaction.objectStore("equipment").delete(id);
-
-    transaction.oncomplete = () => resolve(true);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () =>
-      reject(transaction.error || new Error("Anlage konnte nicht gelöscht werden."));
-  });
-}
-
-async function updateEquipmentStatus(id, status, eventId = null) {
-  const db = await openDatabase();
-
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction(["equipment"], "readwrite");
-    const store = transaction.objectStore("equipment");
-    const request = store.get(id);
-
-    request.onsuccess = () => {
-      const equipment = request.result;
-
-      if (!equipment) {
-        transaction.abort();
-        reject(new Error("Anlage nicht gefunden."));
-        return;
-      }
-
-      equipment.status = status;
-      equipment.eventId = eventId;
-      equipment.issueDate =
-        status === "deployed" ? new Date().toISOString() : equipment.issueDate;
-      equipment.returnDate =
-        status === "available" ? new Date().toISOString() : equipment.returnDate;
-      equipment.updatedAt = new Date().toISOString();
-
-      store.put(equipment);
-    };
-
-    transaction.oncomplete = () => resolve(true);
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () =>
-      reject(transaction.error || new Error("Status konnte nicht geändert werden."));
-  });
-}
-// ==========================================
-// ARTIKELLISTE UND ARTIKELSUCHE
-// ==========================================
-
-async function renderArticleList(searchTerm = "") {
-  const list = document.getElementById("article-list");
-  if (!list) return;
-
-  try {
-    const articles = await getAllArticles();
-    const search = searchTerm.trim().toLowerCase();
-
-    const filtered = articles.filter(article => {
-      const searchableText = [
-        article.name,
-        article.brand,
-        article.articleNumber,
-        article.ean
-      ].join(" ").toLowerCase();
-
-      return searchableText.includes(search);
-    });
-
-    filtered.sort((a, b) =>
-      (a.name || "").localeCompare(b.name || "", "de")
-    );
-
-    if (filtered.length === 0) {
-      list.innerHTML = "<p>Keine passenden Artikel gefunden.</p>";
-      return;
-    }
-
-    list.innerHTML = "";
-
-    filtered.forEach(article => {
-      const item = document.createElement("article");
-      item.className = "article-card";
-
-      const heading = document.createElement("h3");
-      heading.textContent = article.name || "Unbenannter Artikel";
-
-      const details = document.createElement("p");
-      details.textContent =
-        `Marke: ${article.brand || "–"} · ` +
-        `Artikelnummer: ${article.articleNumber || "–"}`;
-
-      const stock = document.createElement("p");
-      stock.textContent = `Bestand: ${article.stock ?? 0} Stück`;
-
-      item.append(heading, details, stock);
-      list.appendChild(item);
-    });
-
-  } catch (error) {
-    console.error("Artikelliste konnte nicht geladen werden:", error);
-    list.textContent = "Die Artikel konnten nicht geladen werden.";
-  }
-}
-
-function setupArticleSearch() {
-  const searchInput = document.getElementById("article-search");
-  if (!searchInput) return;
-
-  searchInput.addEventListener("input", () => {
-    renderArticleList(searchInput.value);
-  });
 }
