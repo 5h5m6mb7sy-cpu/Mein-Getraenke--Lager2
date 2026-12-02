@@ -1745,3 +1745,70 @@ async function updateEquipmentStatus(id, status, eventId = null) {
       reject(transaction.error || new Error("Status konnte nicht geändert werden."));
   });
 }
+// ==========================================
+// ARTIKELLISTE UND ARTIKELSUCHE
+// ==========================================
+
+async function renderArticleList(searchTerm = "") {
+  const list = document.getElementById("article-list");
+  if (!list) return;
+
+  try {
+    const articles = await getAllArticles();
+    const search = searchTerm.trim().toLowerCase();
+
+    const filtered = articles.filter(article => {
+      const searchableText = [
+        article.name,
+        article.brand,
+        article.articleNumber,
+        article.barcode
+      ].join(" ").toLowerCase();
+
+      return searchableText.includes(search);
+    });
+
+    filtered.sort((a, b) =>
+      (a.name || "").localeCompare(b.name || "", "de")
+    );
+
+    if (filtered.length === 0) {
+      list.innerHTML = "<p>Keine passenden Artikel gefunden.</p>";
+      return;
+    }
+
+    list.innerHTML = "";
+
+    filtered.forEach(article => {
+      const item = document.createElement("article");
+      item.className = "article-card";
+
+      const heading = document.createElement("h3");
+      heading.textContent = article.name || "Unbenannter Artikel";
+
+      const details = document.createElement("p");
+      details.textContent =
+        `Marke: ${article.brand || "–"} · ` +
+        `Artikelnummer: ${article.articleNumber || "–"}`;
+
+      const stock = document.createElement("p");
+      stock.textContent = `Bestand: ${article.stock ?? 0} Stück`;
+
+      item.append(heading, details, stock);
+      list.appendChild(item);
+    });
+
+  } catch (error) {
+    console.error("Artikelliste konnte nicht geladen werden:", error);
+    list.textContent = "Die Artikel konnten nicht geladen werden.";
+  }
+}
+
+function setupArticleSearch() {
+  const searchInput = document.getElementById("article-search");
+  if (!searchInput) return;
+
+  searchInput.addEventListener("input", () => {
+    renderArticleList(searchInput.value);
+  });
+}
