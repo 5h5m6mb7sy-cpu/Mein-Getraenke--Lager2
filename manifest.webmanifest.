@@ -1,0 +1,12 @@
+{
+  "name": "Mein Getränke-Lager",
+  "short_name": "Getränke-Lager",
+  "description": "Lokale Verwaltung des Getränke-Lagers",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f3f6f4",
+  "theme_color": "#173b32"
+}
