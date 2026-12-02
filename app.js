@@ -840,3 +840,376 @@ async function getMovementsForArticle(articleId) {
     b.date.localeCompare(a.date)
   );
 }
+
+/* =========================================
+   VERANSTALTUNGSVERWALTUNG
+   ========================================= */
+
+/* Neue Veranstaltung anlegen */
+
+async function createEvent(eventData) {
+  if (!eventData || typeof eventData !== "object") {
+    throw new Error("Ungültige Veranstaltungsdaten.");
+  }
+
+  const name = String(eventData.name || "").trim();
+
+  if (!name) {
+    throw new Error("Bitte einen Veranstaltungsnamen eingeben.");
+  }
+
+  const event = {
+    name,
+    date: String(eventData.date || ""),
+    location: String(eventData.location || "").trim(),
+    notes: String(eventData.notes || "").trim(),
+    status: "active",
+    items: {},
+    createdAt: currentDateTime(),
+    updatedAt: currentDateTime()
+  };
+
+  const transaction = databaseTransaction(
+    ["events"],
+    "readwrite"
+  );
+
+  const request = transaction
+    .objectStore("events")
+    .add(event);
+
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => {
+      const eventId = request.result;
+
+      transaction.oncomplete = () => resolve(eventId);
+    };
+
+    request.onerror = () => reject(request.error);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+/* Alle Veranstaltungen abrufen */
+
+async function getAllEvents() {
+  const transaction = databaseTransaction(
+    ["events"],
+    "readonly"
+  );
+
+  const request = transaction
+    .objectStore("events")
+    .getAll();
+
+  const events = await requestResult(request);
+
+  return events.sort((a, b) =>
+    String(b.date).localeCompare(String(a.date))
+  );
+}
+
+/* Einzelne Veranstaltung abrufen */
+
+async function getEvent(eventId) {
+  const transaction = databaseTransaction(
+    ["events"],
+    "readonly"
+  );
+
+  const request = transaction
+    .objectStore("events")
+    .get(Number(eventId));
+
+  return requestResult(request);
+}
+
+/* Getränke aus dem Lager für eine Veranstaltung ausgeben */
+
+async function issueToEvent(eventId, articleId, quantity, bookingKey) {
+  const amount = validateWholeQuantity(quantity);
+
+  if (!bookingKey || typeof bookingKey !== "string") {
+    throw new Error("Der Buchungsschlüssel fehlt.");
+  }
+
+  const transaction = databaseTransaction(
+    ["events", "articles", "movements"],
+    "readwrite"
+  );
+
+  const events = transaction.objectStore("events");
+  const articles = transaction.objectStore("articles");
+  const movements = transaction.objectStore("movements");
+
+  const eventRequest = events.get(Number(eventId));
+  const articleRequest = articles.get(Number(articleId));
+
+  return new Promise((resolve, reject) => {
+    let event = null;
+    let article = null;
+    let eventLoaded = false;
+    let articleLoaded = false;
+    let failure = null;
+    let newStock = null;
+
+    function processIssue() {
+      if (!eventLoaded || !articleLoaded) return;
+
+      if (!event || !article) {
+        failure = new Error("Veranstaltung oder Artikel nicht gefunden.");
+        transaction.abort();
+        return;
+      }
+
+      if (event.status !== "active") {
+        failure = new Error("Diese Veranstaltung ist nicht mehr aktiv.");
+        transaction.abort();
+        return;
+      }
+
+      if (article.stock < amount) {
+        failure = new Error("Nicht genügend Lagerbestand.");
+        transaction.abort();
+        return;
+      }
+
+      event.items = event.items || {};
+
+      const key = String(article.id);
+      const item = event.items[key] || {
+        articleId: article.id,
+        issued: 0,
+        returned: 0,
+        damaged: 0
+      };
+
+      item.issued += amount;
+      event.items[key] = item;
+
+      newStock = article.stock - amount;
+      article.stock = newStock;
+
+      event.updatedAt = currentDateTime();
+      article.updatedAt = currentDateTime();
+
+      events.put(event);
+      articles.put(article);
+
+      movements.add({
+        articleId: article.id,
+        type: "event_issue",
+        eventId: event.id,
+        quantity: amount,
+        direction: -1,
+        oldStock: newStock + amount,
+        newStock,
+        date: currentDateTime(),
+        bookingKey,
+        note: "Ausgabe für Veranstaltung: " + event.name
+      });
+    }
+
+    eventRequest.onsuccess = () => {
+      event = eventRequest.result;
+      eventLoaded = true;
+      processIssue();
+    };
+
+    articleRequest.onsuccess = () => {
+      article = articleRequest.result;
+      articleLoaded = true;
+      processIssue();
+    };
+
+    eventRequest.onerror = () => {
+      failure = eventRequest.error;
+      transaction.abort();
+    };
+
+    articleRequest.onerror = () => {
+      failure = articleRequest.error;
+      transaction.abort();
+    };
+
+    transaction.oncomplete = () => {
+      resolve({ success: true, newStock });
+    };
+
+    transaction.onabort = () => {
+      reject(
+        failure || transaction.error ||
+        new Error("Ausgabe fehlgeschlagen oder bereits gebucht.")
+      );
+    };
+
+    transaction.onerror = () => {
+      failure = transaction.error;
+    };
+  });
+}
+
+/* Rückgabe von einer Veranstaltung ins Lager buchen */
+
+async function returnFromEvent(eventId, articleId, quantity, bookingKey) {
+  const amount = validateWholeQuantity(quantity);
+
+  if (!bookingKey || typeof bookingKey !== "string") {
+    throw new Error("Der Buchungsschlüssel fehlt.");
+  }
+
+  const transaction = databaseTransaction(
+    ["events", "articles", "movements"],
+    "readwrite"
+  );
+
+  const events = transaction.objectStore("events");
+  const articles = transaction.objectStore("articles");
+  const movements = transaction.objectStore("movements");
+
+  const eventRequest = events.get(Number(eventId));
+  const articleRequest = articles.get(Number(articleId));
+
+  return new Promise((resolve, reject) => {
+    let event = null;
+    let article = null;
+    let eventLoaded = false;
+    let articleLoaded = false;
+    let failure = null;
+    let newStock = null;
+
+    function processReturn() {
+      if (!eventLoaded || !articleLoaded) return;
+
+      if (!event || !article) {
+        failure = new Error("Veranstaltung oder Artikel nicht gefunden.");
+        transaction.abort();
+        return;
+      }
+
+      event.items = event.items || {};
+
+      const key = String(article.id);
+      const item = event.items[key];
+
+      if (!item || item.issued - item.returned < amount) {
+        failure = new Error(
+          "Es können nicht mehr Getränke zurückgegeben werden, als ausgegeben wurden."
+        );
+        transaction.abort();
+        return;
+      }
+
+      newStock = article.stock + amount;
+
+      if (!Number.isSafeInteger(newStock)) {
+        failure = new Error("Der neue Bestand ist zu groß.");
+        transaction.abort();
+        return;
+      }
+
+      item.returned += amount;
+      article.stock = newStock;
+
+      event.updatedAt = currentDateTime();
+      article.updatedAt = currentDateTime();
+
+      events.put(event);
+      articles.put(article);
+
+      movements.add({
+        articleId: article.id,
+        type: "event_return",
+        eventId: event.id,
+        quantity: amount,
+        direction: 1,
+        oldStock: newStock - amount,
+        newStock,
+        date: currentDateTime(),
+        bookingKey,
+        note: "Rückgabe von Veranstaltung: " + event.name
+      });
+    }
+
+    eventRequest.onsuccess = () => {
+      event = eventRequest.result;
+      eventLoaded = true;
+      processReturn();
+    };
+
+    articleRequest.onsuccess = () => {
+      article = articleRequest.result;
+      articleLoaded = true;
+      processReturn();
+    };
+
+    eventRequest.onerror = () => {
+      failure = eventRequest.error;
+      transaction.abort();
+    };
+
+    articleRequest.onerror = () => {
+      failure = articleRequest.error;
+      transaction.abort();
+    };
+
+    transaction.oncomplete = () => {
+      resolve({ success: true, newStock });
+    };
+
+    transaction.onabort = () => {
+      reject(
+        failure || transaction.error ||
+        new Error("Rückgabe fehlgeschlagen oder bereits gebucht.")
+      );
+    };
+
+    transaction.onerror = () => {
+      failure = transaction.error;
+    };
+  });
+}
+
+/* Verbrauch einer Veranstaltung berechnen */
+
+function calculateEventConsumption(event, articleId) {
+  const item = event?.items?.[String(articleId)];
+
+  if (!item) return 0;
+
+  return item.issued - item.returned;
+}
+
+/* Veranstaltung archivieren */
+
+async function archiveEvent(eventId) {
+  const transaction = databaseTransaction(
+    ["events"],
+    "readwrite"
+  );
+
+  const store = transaction.objectStore("events");
+  const request = store.get(Number(eventId));
+
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => {
+      const event = request.result;
+
+      if (!event) {
+        transaction.abort();
+        reject(new Error("Veranstaltung nicht gefunden."));
+        return;
+      }
+
+      event.status = "archived";
+      event.updatedAt = currentDateTime();
+
+      store.put(event);
+    };
+
+    transaction.oncomplete = () => resolve(true);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
