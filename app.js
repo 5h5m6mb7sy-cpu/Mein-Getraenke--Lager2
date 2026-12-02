@@ -1213,3 +1213,439 @@ async function archiveEvent(eventId) {
     transaction.onabort = () => reject(transaction.error);
   });
 }
+
+/* =========================================
+   KOMMISSIONSVERWALTUNG
+   ========================================= */
+
+/* Neue Kommission anlegen */
+
+async function createConsignment(data) {
+  const name = String(data?.name || "").trim();
+
+  if (!name) {
+    throw new Error("Bitte einen Namen für die Kommission eingeben.");
+  }
+
+  const consignment = {
+    name,
+    recipient: String(data.recipient || "").trim(),
+    date: String(data.date || ""),
+    notes: String(data.notes || "").trim(),
+    status: "active",
+    items: {},
+    createdAt: currentDateTime(),
+    updatedAt: currentDateTime()
+  };
+
+  const transaction = databaseTransaction(
+    ["consignments"],
+    "readwrite"
+  );
+
+  const request = transaction
+    .objectStore("consignments")
+    .add(consignment);
+
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => {
+      const id = request.result;
+      transaction.oncomplete = () => resolve(id);
+    };
+
+    request.onerror = () => reject(request.error);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+/* Alle Kommissionen abrufen */
+
+async function getAllConsignments() {
+  const transaction = databaseTransaction(
+    ["consignments"],
+    "readonly"
+  );
+
+  const request = transaction
+    .objectStore("consignments")
+    .getAll();
+
+  const results = await requestResult(request);
+
+  return results.sort((a, b) =>
+    String(b.date).localeCompare(String(a.date))
+  );
+}
+
+/* Einzelne Kommission abrufen */
+
+async function getConsignment(id) {
+  const transaction = databaseTransaction(
+    ["consignments"],
+    "readonly"
+  );
+
+  const request = transaction
+    .objectStore("consignments")
+    .get(Number(id));
+
+  return requestResult(request);
+}
+
+/* Getränke für eine Kommission ausgeben */
+
+async function issueToConsignment(
+  consignmentId,
+  articleId,
+  quantity,
+  bookingKey
+) {
+  const amount = validateWholeQuantity(quantity);
+
+  if (!bookingKey || typeof bookingKey !== "string") {
+    throw new Error("Der Buchungsschlüssel fehlt.");
+  }
+
+  const transaction = databaseTransaction(
+    ["consignments", "articles", "movements"],
+    "readwrite"
+  );
+
+  const consignments = transaction.objectStore("consignments");
+  const articles = transaction.objectStore("articles");
+  const movements = transaction.objectStore("movements");
+
+  const consignmentRequest = consignments.get(Number(consignmentId));
+  const articleRequest = articles.get(Number(articleId));
+
+  return new Promise((resolve, reject) => {
+    let consignment;
+    let article;
+    let consignmentLoaded = false;
+    let articleLoaded = false;
+    let failure = null;
+    let newStock;
+
+    function processIssue() {
+      if (!consignmentLoaded || !articleLoaded) return;
+
+      if (!consignment || !article) {
+        failure = new Error("Kommission oder Artikel nicht gefunden.");
+        transaction.abort();
+        return;
+      }
+
+      if (consignment.status !== "active") {
+        failure = new Error("Diese Kommission ist nicht mehr aktiv.");
+        transaction.abort();
+        return;
+      }
+
+      if (article.stock < amount) {
+        failure = new Error("Nicht genügend Lagerbestand.");
+        transaction.abort();
+        return;
+      }
+
+      consignment.items = consignment.items || {};
+
+      const key = String(article.id);
+      const item = consignment.items[key] || {
+        articleId: article.id,
+        issued: 0,
+        sold: 0,
+        returned: 0
+      };
+
+      item.issued += amount;
+      consignment.items[key] = item;
+
+      newStock = article.stock - amount;
+      article.stock = newStock;
+
+      article.updatedAt = currentDateTime();
+      consignment.updatedAt = currentDateTime();
+
+      articles.put(article);
+      consignments.put(consignment);
+
+      movements.add({
+        articleId: article.id,
+        type: "consignment_issue",
+        consignmentId: consignment.id,
+        quantity: amount,
+        direction: -1,
+        oldStock: newStock + amount,
+        newStock,
+        date: currentDateTime(),
+        bookingKey,
+        note: "Kommissionsausgabe: " + consignment.name
+      });
+    }
+
+    consignmentRequest.onsuccess = () => {
+      consignment = consignmentRequest.result;
+      consignmentLoaded = true;
+      processIssue();
+    };
+
+    articleRequest.onsuccess = () => {
+      article = articleRequest.result;
+      articleLoaded = true;
+      processIssue();
+    };
+
+    consignmentRequest.onerror = () => {
+      failure = consignmentRequest.error;
+      transaction.abort();
+    };
+
+    articleRequest.onerror = () => {
+      failure = articleRequest.error;
+      transaction.abort();
+    };
+
+    transaction.oncomplete = () => resolve({
+      success: true,
+      newStock
+    });
+
+    transaction.onabort = () => reject(
+      failure || transaction.error ||
+      new Error("Kommissionsausgabe fehlgeschlagen.")
+    );
+
+    transaction.onerror = () => {
+      failure = transaction.error;
+    };
+  });
+}
+
+/* Verkauf oder Verbrauch innerhalb der Kommission erfassen */
+
+async function recordConsignmentSold(
+  consignmentId,
+  articleId,
+  quantity
+) {
+  const amount = validateWholeQuantity(quantity);
+
+  const transaction = databaseTransaction(
+    ["consignments"],
+    "readwrite"
+  );
+
+  const store = transaction.objectStore("consignments");
+  const request = store.get(Number(consignmentId));
+
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => {
+      const consignment = request.result;
+
+      if (!consignment || consignment.status !== "active") {
+        transaction.abort();
+        reject(new Error("Aktive Kommission nicht gefunden."));
+        return;
+      }
+
+      const item = consignment.items?.[String(articleId)];
+
+      if (!item || item.issued - item.sold - item.returned < amount) {
+        transaction.abort();
+        reject(new Error("Die Menge ist größer als der offene Bestand."));
+        return;
+      }
+
+      item.sold += amount;
+      consignment.updatedAt = currentDateTime();
+
+      store.put(consignment);
+    };
+
+    request.onerror = () => reject(request.error);
+
+    transaction.oncomplete = () => resolve(true);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+/* Nicht benötigte Getränke zurücknehmen */
+
+async function returnFromConsignment(
+  consignmentId,
+  articleId,
+  quantity,
+  bookingKey
+) {
+  const amount = validateWholeQuantity(quantity);
+
+  if (!bookingKey || typeof bookingKey !== "string") {
+    throw new Error("Der Buchungsschlüssel fehlt.");
+  }
+
+  const transaction = databaseTransaction(
+    ["consignments", "articles", "movements"],
+    "readwrite"
+  );
+
+  const consignments = transaction.objectStore("consignments");
+  const articles = transaction.objectStore("articles");
+  const movements = transaction.objectStore("movements");
+
+  const consignmentRequest = consignments.get(Number(consignmentId));
+  const articleRequest = articles.get(Number(articleId));
+
+  return new Promise((resolve, reject) => {
+    let consignment;
+    let article;
+    let consignmentLoaded = false;
+    let articleLoaded = false;
+    let failure = null;
+    let newStock;
+
+    function processReturn() {
+      if (!consignmentLoaded || !articleLoaded) return;
+
+      if (!consignment || !article) {
+        failure = new Error("Kommission oder Artikel nicht gefunden.");
+        transaction.abort();
+        return;
+      }
+
+      const item = consignment.items?.[String(article.id)];
+
+      if (!item || item.issued - item.sold - item.returned < amount) {
+        failure = new Error("Zu viele Getränke zur Rückgabe angegeben.");
+        transaction.abort();
+        return;
+      }
+
+      newStock = article.stock + amount;
+
+      if (!Number.isSafeInteger(newStock)) {
+        failure = new Error("Der neue Bestand ist zu groß.");
+        transaction.abort();
+        return;
+      }
+
+      item.returned += amount;
+      article.stock = newStock;
+
+      article.updatedAt = currentDateTime();
+      consignment.updatedAt = currentDateTime();
+
+      articles.put(article);
+      consignments.put(consignment);
+
+      movements.add({
+        articleId: article.id,
+        type: "consignment_return",
+        consignmentId: consignment.id,
+        quantity: amount,
+        direction: 1,
+        oldStock: newStock - amount,
+        newStock,
+        date: currentDateTime(),
+        bookingKey,
+        note: "Kommissionsrückgabe: " + consignment.name
+      });
+    }
+
+    consignmentRequest.onsuccess = () => {
+      consignment = consignmentRequest.result;
+      consignmentLoaded = true;
+      processReturn();
+    };
+
+    articleRequest.onsuccess = () => {
+      article = articleRequest.result;
+      articleLoaded = true;
+      processReturn();
+    };
+
+    consignmentRequest.onerror = () => {
+      failure = consignmentRequest.error;
+      transaction.abort();
+    };
+
+    articleRequest.onerror = () => {
+      failure = articleRequest.error;
+      transaction.abort();
+    };
+
+    transaction.oncomplete = () => resolve({
+      success: true,
+      newStock
+    });
+
+    transaction.onabort = () => reject(
+      failure || transaction.error ||
+      new Error("Kommissionsrückgabe fehlgeschlagen.")
+    );
+
+    transaction.onerror = () => {
+      failure = transaction.error;
+    };
+  });
+}
+
+/* Offene Menge einer Kommission berechnen */
+
+function calculateConsignmentOpen(consignment, articleId) {
+  const item = consignment?.items?.[String(articleId)];
+
+  if (!item) return 0;
+
+  return item.issued - item.sold - item.returned;
+}
+
+/* Kommission abschließen */
+
+async function closeConsignment(consignmentId) {
+  const transaction = databaseTransaction(
+    ["consignments"],
+    "readwrite"
+  );
+
+  const store = transaction.objectStore("consignments");
+  const request = store.get(Number(consignmentId));
+
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => {
+      const consignment = request.result;
+
+      if (!consignment) {
+        transaction.abort();
+        reject(new Error("Kommission nicht gefunden."));
+        return;
+      }
+
+      const hasOpenItems = Object.values(consignment.items || {})
+        .some(item =>
+          item.issued - item.sold - item.returned !== 0
+        );
+
+      if (hasOpenItems) {
+        transaction.abort();
+        reject(new Error(
+          "Die Kommission hat noch offene Mengen. " +
+          "Bitte zuerst alle Mengen klären."
+        ));
+        return;
+      }
+
+      consignment.status = "closed";
+      consignment.updatedAt = currentDateTime();
+
+      store.put(consignment);
+    };
+
+    request.onerror = () => reject(request.error);
+
+    transaction.oncomplete = () => resolve(true);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
