@@ -1790,7 +1790,7 @@ async function renderArticleList(searchTerm = "") {
         article.name,
         article.brand,
         article.articleNumber,
-        article.barcode
+        article.ean
       ].join(" ").toLowerCase();
 
       return searchableText.includes(search);
