@@ -1,23 +1,30 @@
+
 <!DOCTYPE html>
 <html lang="de">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#173b32">
+  <meta name="description" content="Lokale Verwaltung deines Getränke-Lagers">
   <title>Mein Getränke-Lager</title>
   <link rel="stylesheet" href="style.css">
   <link rel="manifest" href="manifest.webmanifest">
 </head>
+
 <body>
   <header class="app-header">
     <h1>Mein Getränke-Lager</h1>
     <p>Verwaltung und Übersicht</p>
   </header>
+
   <main class="app-main">
+    <div id="app-message" class="app-message" role="status" hidden></div>
+
     <section class="welcome-section">
       <h2>Willkommen!</h2>
       <p>Dein Lager auf einen Blick.</p>
     </section>
+
     <section class="dashboard">
       <button class="menu-button" data-page="articles">
         <span class="menu-icon">📦</span>
@@ -45,7 +52,7 @@
       </button>
       <button class="menu-button" data-page="equipment">
         <span class="menu-icon">🍺</span>
-        <span>Zapfanlagen</span>
+        <span>Zapfanlagen und Geräte</span>
       </button>
       <button class="menu-button" data-page="statistics">
         <span class="menu-icon">📈</span>
@@ -56,121 +63,334 @@
         <span>Einstellungen und Sicherung</span>
       </button>
     </section>
+
     <section id="page-container" class="page-container" hidden>
       <button id="back-button" class="back-button" type="button">
-        ← Zurück
+        ← Zurück zur Übersicht
       </button>
+
       <div id="page-content">
+
+        <!-- ARTIKELVERWALTUNG -->
         <section id="articles-page" class="app-page" hidden>
           <h2>Artikelverwaltung</h2>
+
           <button id="add-article-button" type="button">
             + Neuen Artikel anlegen
           </button>
+
           <div class="search-area">
             <label for="article-search">Artikel suchen</label>
-            <input
-              id="article-search"
-              type="search"
-              placeholder="Name, Marke oder Artikelnummer"
-            >
+            <input id="article-search" type="search"
+              placeholder="Name, Marke, Nummer oder Lieferant">
           </div>
+
           <div id="article-list">
             <p>Noch keine Artikel vorhanden.</p>
           </div>
+
           <section id="article-form-section" hidden>
             <h3 id="article-form-title">Neuen Artikel anlegen</h3>
+
             <form id="article-form">
+              <input id="article-id" type="hidden">
+
               <label for="article-name">Getränkename *</label>
-              <input
-                id="article-name"
-                name="name"
-                type="text"
-                required
-                placeholder="z. B. Mineralwasser"
-              >
+              <input id="article-name" name="name" required
+                placeholder="z. B. Mineralwasser">
+
               <label for="article-brand">Marke</label>
-              <input
-                id="article-brand"
-                name="brand"
-                type="text"
-                placeholder="z. B. Gerolsteiner"
-              >
+              <input id="article-brand" name="brand"
+                placeholder="z. B. Gerolsteiner">
+
               <label for="article-number">Artikelnummer</label>
-              <input
-                id="article-number"
-                name="articleNumber"
-                type="text"
-              >
+              <input id="article-number" name="articleNumber">
+
               <label for="article-ean">EAN-Barcode</label>
-              <input
-                id="article-ean"
-                name="ean"
-                type="text"
-                inputmode="numeric"
-                placeholder="Barcode eingeben"
-              >
+              <input id="article-ean" name="ean"
+                inputmode="numeric" placeholder="Barcode">
+
               <label for="article-category">Kategorie</label>
               <select id="article-category" name="category">
                 <option value="">Bitte auswählen</option>
-                <option value="Wasser">Wasser</option>
-                <option value="Softdrinks">Softdrinks</option>
-                <option value="Bier">Bier</option>
-                <option value="Wein">Wein</option>
-                <option value="Sekt">Sekt</option>
-                <option value="Spirituosen">Spirituosen</option>
-                <option value="Sonstiges">Sonstiges</option>
+                <option>Wasser</option>
+                <option>Softdrinks</option>
+                <option>Bier</option>
+                <option>Wein</option>
+                <option>Sekt</option>
+                <option>Spirituosen</option>
+                <option>Sonstiges</option>
               </select>
+
               <label for="article-fill-volume">Füllmenge in Litern</label>
-              <input
-                id="article-fill-volume"
-                name="fillVolume"
-                type="number"
-                min="0"
-                step="0.01"
-                placeholder="z. B. 0,5"
-              >
+              <input id="article-fill-volume" name="fillVolume"
+                type="number" min="0" step="0.01"
+                placeholder="z. B. 0,5">
+
               <label for="article-stock">Aktueller Bestand in Stück *</label>
-              <input
-                id="article-stock"
-                name="stock"
-                type="number"
-                min="0"
-                step="1"
-                value="0"
-                required
-              >
+              <input id="article-stock" name="stock"
+                type="number" min="0" step="1" value="0" required>
+
               <label for="article-minimum-stock">Mindestbestand in Stück</label>
-              <input
-                id="article-minimum-stock"
-                name="minimumStock"
-                type="number"
-                min="0"
-                step="1"
-                value="0"
-              >
+              <input id="article-minimum-stock" name="minimumStock"
+                type="number" min="0" step="1" value="0">
+
               <label for="article-location">Lagerort</label>
-              <input
-                id="article-location"
-                name="location"
-                type="text"
-                placeholder="z. B. Lager A, Regal 2"
-              >
-              <p>* Pflichtfelder</p>
-              <button id="save-article-button" type="submit">
-                Artikel speichern
-              </button>
-              <button id="cancel-article-button" type="button">
-                Abbrechen
-              </button>
+              <input id="article-location" name="location"
+                placeholder="z. B. Lager A, Regal 2">
+
+              <div class="form-actions">
+                <button type="submit">Artikel speichern</button>
+                <button id="cancel-article-button"
+                  type="button" class="secondary-button">
+                  Abbrechen
+                </button>
+              </div>
             </form>
           </section>
         </section>
+
+        <!-- BESTAND -->
+        <section id="stock-page" class="app-page" hidden>
+          <h2>Bestand und Lager</h2>
+          <p>Hier findest du deine aktuellen Lagerbestände.</p>
+          <div id="stock-list"></div>
+        </section>
+
+        <!-- WARENEINGANG -->
+        <section id="receipt-page" class="app-page" hidden>
+          <h2>Wareneingang</h2>
+
+          <form id="receipt-form">
+            <label for="receipt-article">Artikel</label>
+            <select id="receipt-article" required>
+              <option value="">Artikel auswählen</option>
+            </select>
+
+            <label for="receipt-quantity">Menge in Stück</label>
+            <input id="receipt-quantity" type="number"
+              min="1" step="1" required>
+
+            <label for="receipt-note">Notiz</label>
+            <textarea id="receipt-note" rows="2"></textarea>
+
+            <button type="submit">Wareneingang buchen</button>
+          </form>
+        </section>
+
+        <!-- VERKÄUFE -->
+        <section id="sales-page" class="app-page" hidden>
+          <h2>Verkäufe</h2>
+
+          <form id="sales-form">
+            <label for="sales-article">Artikel</label>
+            <select id="sales-article" required>
+              <option value="">Artikel auswählen</option>
+            </select>
+
+            <label for="sales-quantity">Verkaufte Stückzahl</label>
+            <input id="sales-quantity" type="number"
+              min="1" step="1" required>
+
+            <button type="submit">Verkauf buchen</button>
+          </form>
+        </section>
+
+        <!-- VERANSTALTUNGEN -->
+        <section id="events-page" class="app-page" hidden>
+          <h2>Veranstaltungen</h2>
+
+          <form id="event-form">
+            <label for="event-name">Veranstaltungsname</label>
+            <input id="event-name" required
+              placeholder="z. B. Sommerfest">
+
+            <label for="event-date">Datum</label>
+            <input id="event-date" type="date">
+
+            <label for="event-location">Veranstaltungsort</label>
+            <input id="event-location">
+
+            <label for="event-notes">Notizen</label>
+            <textarea id="event-notes" rows="2"></textarea>
+
+            <button type="submit">Veranstaltung anlegen</button>
+          </form>
+
+          <h3>Veranstaltung auswählen</h3>
+          <select id="event-select">
+            <option value="">Bitte auswählen</option>
+          </select>
+
+          <form id="event-booking-form">
+            <label for="event-article">Artikel</label>
+            <select id="event-article" required>
+              <option value="">Artikel auswählen</option>
+            </select>
+
+            <label for="event-quantity">Menge in Stück</label>
+            <input id="event-quantity" type="number"
+              min="1" step="1" required>
+
+            <label for="event-action">Buchungsart</label>
+            <select id="event-action">
+              <option value="issue">Ausgabe</option>
+              <option value="return">Rückgabe</option>
+              <option value="consumed">Verbrauch</option>
+              <option value="damaged">Beschädigt</option>
+              <option value="lost">Verlust</option>
+            </select>
+
+            <button type="submit">Veranstaltungsbuchung speichern</button>
+          </form>
+
+          <div id="event-list"></div>
+        </section>
+
+        <!-- KOMMISSION -->
+        <section id="consignment-page" class="app-page" hidden>
+          <h2>Kommission</h2>
+
+          <form id="consignment-form">
+            <label for="consignment-name">Bezeichnung</label>
+            <input id="consignment-name" required
+              placeholder="z. B. Lieferung Kunde Müller">
+
+            <label for="consignment-customer">Kunde</label>
+            <input id="consignment-customer">
+
+            <label for="consignment-date">Datum</label>
+            <input id="consignment-date" type="date">
+
+            <label for="consignment-notes">Notizen</label>
+            <textarea id="consignment-notes" rows="2"></textarea>
+
+            <button type="submit">Kommission anlegen</button>
+          </form>
+
+          <h3>Kommission auswählen</h3>
+          <select id="consignment-select">
+            <option value="">Bitte auswählen</option>
+          </select>
+
+          <form id="consignment-booking-form">
+            <label for="consignment-article">Artikel</label>
+            <select id="consignment-article" required>
+              <option value="">Artikel auswählen</option>
+            </select>
+
+            <label for="consignment-quantity">Menge in Stück</label>
+            <input id="consignment-quantity" type="number"
+              min="1" step="1" required>
+
+            <label for="consignment-action">Buchungsart</label>
+            <select id="consignment-action">
+              <option value="issue">Ausgabe</option>
+              <option value="sold">Verkauft</option>
+              <option value="return">Rückgabe</option>
+            </select>
+
+            <button type="submit">Kommissionsbuchung speichern</button>
+          </form>
+
+          <div id="consignment-list"></div>
+        </section>
+
+        <!-- ZAPFANLAGEN UND GERÄTE -->
+        <section id="equipment-page" class="app-page" hidden>
+          <h2>Zapfanlagen und Geräte</h2>
+
+          <form id="equipment-form">
+            <input id="equipment-id" type="hidden">
+
+            <label for="equipment-name">Gerätename</label>
+            <input id="equipment-name" required
+              placeholder="z. B. Zapfanlage 1">
+
+            <label for="equipment-type">Gerätetyp</label>
+            <input id="equipment-type"
+              placeholder="z. B. Durchlaufkühler">
+
+            <label for="equipment-location">Standort</label>
+            <input id="equipment-location">
+
+            <label for="equipment-status">Status</label>
+            <select id="equipment-status">
+              <option value="available">Verfügbar</option>
+              <option value="issued">Ausgegeben</option>
+              <option value="maintenance">Wartung</option>
+              <option value="retired">Ausgemustert</option>
+            </select>
+
+            <label for="equipment-event">Veranstaltung (optional)</label>
+            <select id="equipment-event">
+              <option value="">Keine Zuordnung</option>
+            </select>
+
+            <label for="equipment-notes">Notizen</label>
+            <textarea id="equipment-notes" rows="2"></textarea>
+
+            <button type="submit">Gerät speichern</button>
+          </form>
+
+          <div id="equipment-list"></div>
+        </section>
+
+        <!-- STATISTIK -->
+        <section id="statistics-page" class="app-page" hidden>
+          <h2>Statistik</h2>
+
+          <label for="statistics-start">Von</label>
+          <input id="statistics-start" type="date">
+
+          <label for="statistics-end">Bis</label>
+          <input id="statistics-end" type="date">
+
+          <button id="statistics-button" type="button">
+            Statistik anzeigen
+          </button>
+
+          <div id="statistics-result"></div>
+        </section>
+
+        <!-- EINSTELLUNGEN -->
+        <section id="settings-page" class="app-page" hidden>
+          <h2>Einstellungen und Sicherung</h2>
+
+          <h3>Datensicherung</h3>
+          <p>Speichere eine Sicherung deiner lokalen Daten.</p>
+
+          <button id="backup-button" type="button">
+            Datensicherung herunterladen
+          </button>
+
+          <h3>Sicherung wiederherstellen</h3>
+          <p>
+            Eine Wiederherstellung ersetzt die aktuell gespeicherten
+            Daten. Erstelle vorher eine Sicherung.
+          </p>
+
+          <label for="restore-file">Sicherungsdatei auswählen</label>
+          <input id="restore-file" type="file"
+            accept=".json,application/json">
+
+          <button id="restore-button" type="button">
+            Sicherung wiederherstellen
+          </button>
+
+          <h3>Informationen</h3>
+          <p>Mein Getränke-Lager · Version 2.0</p>
+          <p>Die Daten werden lokal auf diesem Gerät gespeichert.</p>
+        </section>
+
       </div>
     </section>
   </main>
+
   <footer class="app-footer">
     <p>Mein Getränke-Lager · Version 2.0</p>
   </footer>
+
   <script src="app.js"></script>
 </body>
 </html>
