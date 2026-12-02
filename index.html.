@@ -4,115 +4,173 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#173b32">
-
   <title>Mein Getränke-Lager</title>
-
   <link rel="stylesheet" href="style.css">
   <link rel="manifest" href="manifest.webmanifest">
-
 </head>
-
 <body>
-
   <header class="app-header">
     <h1>Mein Getränke-Lager</h1>
     <p>Verwaltung und Übersicht</p>
   </header>
-
   <main class="app-main">
-
     <section class="welcome-section">
       <h2>Willkommen!</h2>
       <p>Dein Lager auf einen Blick.</p>
     </section>
-
     <section class="dashboard">
-
       <button class="menu-button" data-page="articles">
         <span class="menu-icon">📦</span>
         <span>Artikelverwaltung</span>
       </button>
-
       <button class="menu-button" data-page="stock">
         <span class="menu-icon">📊</span>
         <span>Bestand und Lager</span>
       </button>
-
       <button class="menu-button" data-page="receipt">
         <span class="menu-icon">🚚</span>
         <span>Wareneingang</span>
       </button>
-
       <button class="menu-button" data-page="sales">
         <span class="menu-icon">🛒</span>
         <span>Verkäufe</span>
       </button>
-
       <button class="menu-button" data-page="events">
         <span class="menu-icon">🎪</span>
         <span>Veranstaltungen</span>
       </button>
-
       <button class="menu-button" data-page="consignment">
         <span class="menu-icon">🔄</span>
         <span>Kommission</span>
       </button>
-
       <button class="menu-button" data-page="equipment">
         <span class="menu-icon">🍺</span>
         <span>Zapfanlagen</span>
       </button>
-
       <button class="menu-button" data-page="statistics">
         <span class="menu-icon">📈</span>
         <span>Statistik</span>
       </button>
-
       <button class="menu-button" data-page="settings">
         <span class="menu-icon">⚙️</span>
         <span>Einstellungen und Sicherung</span>
       </button>
-
     </section>
-
     <section id="page-container" class="page-container" hidden>
       <button id="back-button" class="back-button" type="button">
         ← Zurück
       </button>
-
-<div id="page-content">
-
-  <section id="articles-page" class="app-page" hidden>
-    <h2>Artikelverwaltung</h2>
-
-    <button id="add-article-button" type="button">
-      + Neuen Artikel anlegen
-    </button>
-
-    <div class="search-area">
-      <label for="article-search">Artikel suchen</label>
-      <input
-        id="article-search"
-        type="search"
-        placeholder="Name, Marke oder Artikelnummer"
-      >
-    </div>
-
-    <div id="article-list">
-      <p>Noch keine Artikel vorhanden.</p>
-    </div>
-  </section>
-
-</div>
+      <div id="page-content">
+        <section id="articles-page" class="app-page" hidden>
+          <h2>Artikelverwaltung</h2>
+          <button id="add-article-button" type="button">
+            + Neuen Artikel anlegen
+          </button>
+          <div class="search-area">
+            <label for="article-search">Artikel suchen</label>
+            <input
+              id="article-search"
+              type="search"
+              placeholder="Name, Marke oder Artikelnummer"
+            >
+          </div>
+          <div id="article-list">
+            <p>Noch keine Artikel vorhanden.</p>
+          </div>
+          <section id="article-form-section" hidden>
+            <h3 id="article-form-title">Neuen Artikel anlegen</h3>
+            <form id="article-form">
+              <label for="article-name">Getränkename *</label>
+              <input
+                id="article-name"
+                name="name"
+                type="text"
+                required
+                placeholder="z. B. Mineralwasser"
+              >
+              <label for="article-brand">Marke</label>
+              <input
+                id="article-brand"
+                name="brand"
+                type="text"
+                placeholder="z. B. Gerolsteiner"
+              >
+              <label for="article-number">Artikelnummer</label>
+              <input
+                id="article-number"
+                name="articleNumber"
+                type="text"
+              >
+              <label for="article-ean">EAN-Barcode</label>
+              <input
+                id="article-ean"
+                name="ean"
+                type="text"
+                inputmode="numeric"
+                placeholder="Barcode eingeben"
+              >
+              <label for="article-category">Kategorie</label>
+              <select id="article-category" name="category">
+                <option value="">Bitte auswählen</option>
+                <option value="Wasser">Wasser</option>
+                <option value="Softdrinks">Softdrinks</option>
+                <option value="Bier">Bier</option>
+                <option value="Wein">Wein</option>
+                <option value="Sekt">Sekt</option>
+                <option value="Spirituosen">Spirituosen</option>
+                <option value="Sonstiges">Sonstiges</option>
+              </select>
+              <label for="article-fill-volume">Füllmenge in Litern</label>
+              <input
+                id="article-fill-volume"
+                name="fillVolume"
+                type="number"
+                min="0"
+                step="0.01"
+                placeholder="z. B. 0,5"
+              >
+              <label for="article-stock">Aktueller Bestand in Stück *</label>
+              <input
+                id="article-stock"
+                name="stock"
+                type="number"
+                min="0"
+                step="1"
+                value="0"
+                required
+              >
+              <label for="article-minimum-stock">Mindestbestand in Stück</label>
+              <input
+                id="article-minimum-stock"
+                name="minimumStock"
+                type="number"
+                min="0"
+                step="1"
+                value="0"
+              >
+              <label for="article-location">Lagerort</label>
+              <input
+                id="article-location"
+                name="location"
+                type="text"
+                placeholder="z. B. Lager A, Regal 2"
+              >
+              <p>* Pflichtfelder</p>
+              <button id="save-article-button" type="submit">
+                Artikel speichern
+              </button>
+              <button id="cancel-article-button" type="button">
+                Abbrechen
+              </button>
+            </form>
+          </section>
+        </section>
+      </div>
     </section>
-
   </main>
-
   <footer class="app-footer">
     <p>Mein Getränke-Lager · Version 2.0</p>
   </footer>
-
   <script src="app.js"></script>
-
 </body>
 </html>
