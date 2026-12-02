@@ -732,6 +732,7 @@ async function postStockMovement(data) {
 
   return new Promise((resolve, reject) => {
     let failure = null;
+    let newStockResult = null;
 
     articleRequest.onsuccess = () => {
       const article = articleRequest.result;
