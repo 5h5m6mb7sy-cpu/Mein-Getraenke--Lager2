@@ -269,7 +269,9 @@ function showDashboard() {
 async function startApp() {
   try {
     await openDatabase();
-
+    
+    setupArticleSearch();
+    
     console.info(
       APP_NAME + " Version " + APP_VERSION + " gestartet."
     );
