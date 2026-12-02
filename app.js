@@ -1649,3 +1649,99 @@ async function closeConsignment(consignmentId) {
     transaction.onabort = () => reject(transaction.error);
   });
 }
+// ==========================================
+// ANLAGENVERWALTUNG
+// ==========================================
+
+async function saveEquipment(equipmentData) {
+  const db = await openDatabase();
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(["equipment"], "readwrite");
+    const store = transaction.objectStore("equipment");
+
+    const equipment = {
+      id: equipmentData.id || undefined,
+      name: equipmentData.name.trim(),
+      type: equipmentData.type || "",
+      location: equipmentData.location || "",
+      status: equipmentData.status || "available",
+      eventId: equipmentData.eventId || null,
+      issueDate: equipmentData.issueDate || null,
+      returnDate: equipmentData.returnDate || null,
+      notes: equipmentData.notes || "",
+      updatedAt: new Date().toISOString()
+    };
+
+    const request = equipment.id
+      ? store.put(equipment)
+      : store.add(equipment);
+
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+
+    transaction.onabort = () =>
+      reject(transaction.error || new Error("Anlage konnte nicht gespeichert werden."));
+  });
+}
+
+async function getAllEquipment() {
+  const db = await openDatabase();
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(["equipment"], "readonly");
+    const request = transaction.objectStore("equipment").getAll();
+
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function deleteEquipment(id) {
+  const db = await openDatabase();
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(["equipment"], "readwrite");
+    transaction.objectStore("equipment").delete(id);
+
+    transaction.oncomplete = () => resolve(true);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () =>
+      reject(transaction.error || new Error("Anlage konnte nicht gelöscht werden."));
+  });
+}
+
+async function updateEquipmentStatus(id, status, eventId = null) {
+  const db = await openDatabase();
+
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(["equipment"], "readwrite");
+    const store = transaction.objectStore("equipment");
+    const request = store.get(id);
+
+    request.onsuccess = () => {
+      const equipment = request.result;
+
+      if (!equipment) {
+        transaction.abort();
+        reject(new Error("Anlage nicht gefunden."));
+        return;
+      }
+
+      equipment.status = status;
+      equipment.eventId = eventId;
+      equipment.issueDate =
+        status === "deployed" ? new Date().toISOString() : equipment.issueDate;
+      equipment.returnDate =
+        status === "available" ? new Date().toISOString() : equipment.returnDate;
+      equipment.updatedAt = new Date().toISOString();
+
+      store.put(equipment);
+    };
+
+    transaction.oncomplete = () => resolve(true);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () =>
+      reject(transaction.error || new Error("Status konnte nicht geändert werden."));
+  });
+}
