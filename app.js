@@ -752,7 +752,8 @@ async function postStockMovement(data) {
       }
 
       const newStock = currentStock + direction * quantity;
-
+      newStockResult = newStock;
+      
       if (!Number.isSafeInteger(newStock) || newStock < 0) {
         failure = new Error(
           "Nicht genügend Bestand für diese Buchung."
