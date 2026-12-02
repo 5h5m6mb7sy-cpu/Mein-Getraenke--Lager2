@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#173b32">
+
+  <title>Mein Getränke-Lager</title>
+
+  <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.webmanifest">
+
+</head>
+
+<body>
+
+  <header class="app-header">
+    <h1>Mein Getränke-Lager</h1>
+    <p>Verwaltung und Übersicht</p>
+  </header>
+
+  <main class="app-main">
+
+    <section class="welcome-section">
+      <h2>Willkommen!</h2>
+      <p>Dein Lager auf einen Blick.</p>
+    </section>
+
+    <section class="dashboard">
+
+      <button class="menu-button" data-page="articles">
+        <span class="menu-icon">📦</span>
+        <span>Artikelverwaltung</span>
+      </button>
+
+      <button class="menu-button" data-page="stock">
+        <span class="menu-icon">📊</span>
+        <span>Bestand und Lager</span>
+      </button>
+
+      <button class="menu-button" data-page="receipt">
+        <span class="menu-icon">🚚</span>
+        <span>Wareneingang</span>
+      </button>
+
+      <button class="menu-button" data-page="sales">
+        <span class="menu-icon">🛒</span>
+        <span>Verkäufe</span>
+      </button>
+
+      <button class="menu-button" data-page="events">
+        <span class="menu-icon">🎪</span>
+        <span>Veranstaltungen</span>
+      </button>
+
+      <button class="menu-button" data-page="consignment">
+        <span class="menu-icon">🔄</span>
+        <span>Kommission</span>
+      </button>
+
+      <button class="menu-button" data-page="equipment">
+        <span class="menu-icon">🍺</span>
+        <span>Zapfanlagen</span>
+      </button>
+
+      <button class="menu-button" data-page="statistics">
+        <span class="menu-icon">📈</span>
+        <span>Statistik</span>
+      </button>
+
+      <button class="menu-button" data-page="settings">
+        <span class="menu-icon">⚙️</span>
+        <span>Einstellungen und Sicherung</span>
+      </button>
+
+    </section>
+
+    <section id="page-container" class="page-container" hidden>
+      <button id="back-button" class="back-button" type="button">
+        ← Zurück
+      </button>
+
+      <div id="page-content"></div>
+    </section>
+
+  </main>
+
+  <footer class="app-footer">
+    <p>Mein Getränke-Lager · Version 2.0</p>
+  </footer>
+
+  <script src="app.js"></script>
+
+</body>
+</html>
