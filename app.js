@@ -295,3 +295,185 @@ if ("serviceWorker" in navigator &&
       });
   });
 }
+
+/* =========================================
+   ARTIKELVERWALTUNG
+   ========================================= */
+
+/* Datenbank-Anfragen sicher ausführen */
+
+function requestResult(request) {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+/* Artikel prüfen */
+
+function validateArticle(article) {
+  if (!article || typeof article !== "object") {
+    throw new Error("Ungültige Artikeldaten.");
+  }
+
+  const name = String(article.name || "").trim();
+
+  if (!name) {
+    throw new Error("Bitte einen Artikelnamen eingeben.");
+  }
+
+  const stock = Number(article.stock ?? 0);
+  const minimumStock = Number(article.minimumStock ?? 0);
+
+  if (
+    !Number.isSafeInteger(stock) ||
+    stock < 0 ||
+    !Number.isSafeInteger(minimumStock) ||
+    minimumStock < 0
+  ) {
+    throw new Error("Bestand und Mindestbestand müssen ganze Zahlen sein.");
+  }
+
+  const packSizes = article.packSizes ?? [];
+
+  if (!Array.isArray(packSizes)) {
+    throw new Error("Die Gebindegrößen sind ungültig.");
+  }
+
+  for (const pack of packSizes) {
+    if (
+      !pack.name ||
+      !Number.isSafeInteger(Number(pack.piecesPerPack)) ||
+      Number(pack.piecesPerPack) <= 0
+    ) {
+      throw new Error(
+        "Jede Gebindegröße benötigt einen Namen und eine ganze Stückzahl."
+      );
+    }
+  }
+
+  return {
+    ...article,
+    name,
+    brand: String(article.brand || "").trim(),
+    articleNumber: String(article.articleNumber || "").trim(),
+    ean: String(article.ean || "").trim(),
+    category: String(article.category || "").trim(),
+    stock,
+    minimumStock,
+    packSizes: packSizes.map((pack) => ({
+      name: String(pack.name).trim(),
+      piecesPerPack: Number(pack.piecesPerPack)
+    })),
+    supplierIds: Array.isArray(article.supplierIds)
+      ? article.supplierIds
+      : [],
+    updatedAt: currentDateTime()
+  };
+}
+
+/* Neuen Artikel anlegen oder bestehenden ändern */
+
+async function saveArticle(articleData) {
+  const article = validateArticle(articleData);
+
+  const transaction = databaseTransaction(
+    ["articles"],
+    "readwrite"
+  );
+
+  const store = transaction.objectStore("articles");
+
+  const request = article.id
+    ? store.put(article)
+    : store.add({
+        ...article,
+        createdAt: currentDateTime()
+      });
+
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => {
+      const savedId = request.result;
+
+      transaction.oncomplete = () => resolve(savedId);
+    };
+
+    request.onerror = () => reject(request.error);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+/* Alle Artikel abrufen */
+
+async function getAllArticles() {
+  const transaction = databaseTransaction(
+    ["articles"],
+    "readonly"
+  );
+
+  const request = transaction
+    .objectStore("articles")
+    .getAll();
+
+  const articles = await requestResult(request);
+
+  return articles.sort((a, b) =>
+    a.name.localeCompare(b.name, "de")
+  );
+}
+
+/* Einzelnen Artikel abrufen */
+
+async function getArticle(articleId) {
+  const transaction = databaseTransaction(
+    ["articles"],
+    "readonly"
+  );
+
+  const request = transaction
+    .objectStore("articles")
+    .get(Number(articleId));
+
+  return requestResult(request);
+}
+
+/* Artikel nur bei Bestand null löschen */
+
+async function deleteArticle(articleId) {
+  const transaction = databaseTransaction(
+    ["articles"],
+    "readwrite"
+  );
+
+  const store = transaction.objectStore("articles");
+  const request = store.get(Number(articleId));
+
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => {
+      const article = request.result;
+
+      if (!article) {
+        transaction.abort();
+        reject(new Error("Artikel wurde nicht gefunden."));
+        return;
+      }
+
+      if (article.stock !== 0) {
+        transaction.abort();
+        reject(
+          new Error("Artikel kann nur bei Bestand null gelöscht werden.")
+        );
+        return;
+      }
+
+      store.delete(Number(articleId));
+    };
+
+    transaction.oncomplete = () => resolve(true);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => {
+      reject(transaction.error || new Error("Löschen abgebrochen."));
+    };
+  });
+}
