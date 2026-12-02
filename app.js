@@ -642,3 +642,201 @@ async function assignSupplierToArticle(articleId, supplierId, preferred = false)
 async function setPreferredSupplier(articleId, supplierId) {
   return assignSupplierToArticle(articleId, supplierId, true);
 }
+
+/* =========================================
+   LAGERBUCHUNGEN
+   ========================================= */
+
+/*
+  Jede Buchung benötigt einen bookingKey.
+  Dieser Schlüssel muss für denselben Buchungsvorgang
+  bei einem erneuten Absendeversuch gleich bleiben.
+*/
+
+async function postStockMovement(data) {
+  if (!data || typeof data !== "object") {
+    throw new Error("Ungültige Buchungsdaten.");
+  }
+
+  if (!data.bookingKey || typeof data.bookingKey !== "string") {
+    throw new Error("Der Buchungsschlüssel fehlt.");
+  }
+
+  const quantity = validateWholeQuantity(data.quantity);
+
+  const directions = {
+    goods_receipt: 1,
+    shop_sale: -1,
+    internal_removal: -1,
+    breakage: -1,
+    return: 1
+  };
+
+  let direction = directions[data.type];
+
+  if (data.type === "stock_correction") {
+    if (data.direction === "increase") {
+      direction = 1;
+    } else if (data.direction === "decrease") {
+      direction = -1;
+    } else {
+      throw new Error(
+        "Bitte Erhöhung oder Verringerung auswählen."
+      );
+    }
+  }
+
+  if (direction === undefined) {
+    throw new Error("Unbekannte Buchungsart.");
+  }
+
+  const transaction = databaseTransaction(
+    ["articles", "movements"],
+    "readwrite"
+  );
+
+  const articles = transaction.objectStore("articles");
+  const movements = transaction.objectStore("movements");
+
+  const articleRequest = articles.get(Number(data.articleId));
+
+  return new Promise((resolve, reject) => {
+    let failure = null;
+
+    articleRequest.onsuccess = () => {
+      const article = articleRequest.result;
+
+      if (!article) {
+        failure = new Error("Artikel wurde nicht gefunden.");
+        transaction.abort();
+        return;
+      }
+
+      const currentStock = Number(article.stock);
+
+      if (!Number.isSafeInteger(currentStock) || currentStock < 0) {
+        failure = new Error("Der vorhandene Bestand ist ungültig.");
+        transaction.abort();
+        return;
+      }
+
+      const newStock = currentStock + direction * quantity;
+
+      if (!Number.isSafeInteger(newStock) || newStock < 0) {
+        failure = new Error(
+          "Nicht genügend Bestand für diese Buchung."
+        );
+        transaction.abort();
+        return;
+      }
+
+      if (newStock > Number.MAX_SAFE_INTEGER) {
+        failure = new Error("Der neue Bestand ist zu groß.");
+        transaction.abort();
+        return;
+      }
+
+      const movement = {
+        articleId: article.id,
+        type: data.type,
+        quantity,
+        direction,
+        oldStock: currentStock,
+        newStock,
+        date: currentDateTime(),
+        bookingKey: data.bookingKey,
+        note: String(data.note || "").trim()
+      };
+
+      article.stock = newStock;
+      article.updatedAt = currentDateTime();
+
+      articles.put(article);
+
+      movements.add(movement);
+    };
+
+    articleRequest.onerror = () => {
+      failure = articleRequest.error;
+      transaction.abort();
+    };
+
+    transaction.oncomplete = () => {
+      resolve({
+        success: true,
+        newStock: undefined
+      });
+    };
+
+    transaction.onabort = () => {
+      if (failure) {
+        reject(failure);
+      } else {
+        reject(
+          new Error(
+            "Buchung bereits vorhanden oder Buchung fehlgeschlagen."
+          )
+        );
+      }
+    };
+
+    transaction.onerror = () => {
+      if (transaction.error) {
+        failure = transaction.error;
+      }
+    };
+  });
+}
+
+/* =========================================
+   BUCHUNGSSCHLÜSSEL VORBEREITEN
+   ========================================= */
+
+/*
+  Einmal pro neuem Buchungsvorgang erzeugen.
+  Bei einem erneuten Absendeversuch denselben
+  Schlüssel wiederverwenden.
+*/
+
+function prepareBookingKey() {
+  return createBookingKey();
+}
+
+/* =========================================
+   BEWEGUNGEN ABRUFEN
+   ========================================= */
+
+async function getAllMovements() {
+  const transaction = databaseTransaction(
+    ["movements"],
+    "readonly"
+  );
+
+  const request = transaction
+    .objectStore("movements")
+    .getAll();
+
+  const movements = await requestResult(request);
+
+  return movements.sort((a, b) =>
+    b.date.localeCompare(a.date)
+  );
+}
+
+async function getMovementsForArticle(articleId) {
+  const transaction = databaseTransaction(
+    ["movements"],
+    "readonly"
+  );
+
+  const request = transaction
+    .objectStore("movements")
+    .index("articleId")
+    .getAll(Number(articleId));
+
+  const movements = await requestResult(request);
+
+  return movements.sort((a, b) =>
+    b.date.localeCompare(a.date)
+  );
+}
