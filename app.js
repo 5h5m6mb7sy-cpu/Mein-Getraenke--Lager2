@@ -477,3 +477,168 @@ async function deleteArticle(articleId) {
     };
   });
 }
+
+/* =========================================
+   LIEFERANTENVERWALTUNG
+   ========================================= */
+
+/* Lieferanten speichern */
+
+async function saveSupplier(supplierData) {
+  if (!supplierData || typeof supplierData !== "object") {
+    throw new Error("Ungültige Lieferantendaten.");
+  }
+
+  const name = String(supplierData.name || "").trim();
+
+  if (!name) {
+    throw new Error("Bitte einen Lieferantennamen eingeben.");
+  }
+
+  const supplier = {
+    ...supplierData,
+    name,
+    contactPerson: String(supplierData.contactPerson || "").trim(),
+    phone: String(supplierData.phone || "").trim(),
+    email: String(supplierData.email || "").trim(),
+    updatedAt: currentDateTime()
+  };
+
+  const transaction = databaseTransaction(
+    ["suppliers"],
+    "readwrite"
+  );
+
+  const store = transaction.objectStore("suppliers");
+
+  const request = supplier.id
+    ? store.put(supplier)
+    : store.add({
+        ...supplier,
+        createdAt: currentDateTime()
+      });
+
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => {
+      const savedId = request.result;
+
+      transaction.oncomplete = () => resolve(savedId);
+    };
+
+    request.onerror = () => reject(request.error);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+/* Alle Lieferanten abrufen */
+
+async function getAllSuppliers() {
+  const transaction = databaseTransaction(
+    ["suppliers"],
+    "readonly"
+  );
+
+  const request = transaction
+    .objectStore("suppliers")
+    .getAll();
+
+  const suppliers = await requestResult(request);
+
+  return suppliers.sort((a, b) =>
+    a.name.localeCompare(b.name, "de")
+  );
+}
+
+/* Einzelnen Lieferanten abrufen */
+
+async function getSupplier(supplierId) {
+  const transaction = databaseTransaction(
+    ["suppliers"],
+    "readonly"
+  );
+
+  const request = transaction
+    .objectStore("suppliers")
+    .get(Number(supplierId));
+
+  return requestResult(request);
+}
+
+/* Lieferant einem Artikel zuordnen */
+
+async function assignSupplierToArticle(articleId, supplierId, preferred = false) {
+  const transaction = databaseTransaction(
+    ["articles", "suppliers"],
+    "readwrite"
+  );
+
+  const articles = transaction.objectStore("articles");
+  const suppliers = transaction.objectStore("suppliers");
+
+  const articleRequest = articles.get(Number(articleId));
+  const supplierRequest = suppliers.get(Number(supplierId));
+
+  return new Promise((resolve, reject) => {
+    let article = null;
+    let supplier = null;
+
+    let articleLoaded = false;
+    let supplierLoaded = false;
+
+    function updateWhenReady() {
+      if (!articleLoaded || !supplierLoaded) {
+        return;
+      }
+
+      if (!article || !supplier) {
+        transaction.abort();
+        reject(new Error("Artikel oder Lieferant wurde nicht gefunden."));
+        return;
+      }
+
+      article.supplierIds = Array.isArray(article.supplierIds)
+        ? article.supplierIds
+        : [];
+
+      if (!article.supplierIds.includes(supplier.id)) {
+        article.supplierIds.push(supplier.id);
+      }
+
+      if (preferred) {
+        article.preferredSupplierId = supplier.id;
+      }
+
+      article.updatedAt = currentDateTime();
+
+      articles.put(article);
+    }
+
+    articleRequest.onsuccess = () => {
+      article = articleRequest.result;
+      articleLoaded = true;
+      updateWhenReady();
+    };
+
+    supplierRequest.onsuccess = () => {
+      supplier = supplierRequest.result;
+      supplierLoaded = true;
+      updateWhenReady();
+    };
+
+    articleRequest.onerror = () => reject(articleRequest.error);
+    supplierRequest.onerror = () => reject(supplierRequest.error);
+
+    transaction.oncomplete = () => resolve(true);
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => {
+      reject(transaction.error || new Error("Zuordnung abgebrochen."));
+    };
+  });
+}
+
+/* Bevorzugten Lieferanten festlegen */
+
+async function setPreferredSupplier(articleId, supplierId) {
+  return assignSupplierToArticle(articleId, supplierId, true);
+}
