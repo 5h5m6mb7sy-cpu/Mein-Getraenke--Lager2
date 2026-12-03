@@ -1562,6 +1562,47 @@ async function startApp() {
       });
     }
 
+if (articleForm) {
+  articleForm.addEventListener("submit", async event => {
+    event.preventDefault();
+
+    const submitButton = articleForm.querySelector(
+      'button[type="submit"]'
+    );
+
+    if (submitButton) submitButton.disabled = true;
+
+    try {
+      const articleId = document.getElementById("article-id");
+
+      await saveArticle({
+        id: articleId.value ? Number(articleId.value) : null,
+        name: document.getElementById("article-name").value,
+        brand: document.getElementById("article-brand").value,
+        articleNumber: document.getElementById("article-number").value,
+        ean: document.getElementById("article-ean").value,
+        category: document.getElementById("article-category").value,
+        fillVolume: document.getElementById("article-fill-volume").value,
+        stock: document.getElementById("article-stock").value,
+        minimumStock: document.getElementById("article-minimum-stock").value,
+        location: document.getElementById("article-location").value
+      });
+
+      articleForm.reset();
+      if (articleId) articleId.value = "";
+
+      articleFormSection.hidden = true;
+
+      await renderArticleList();
+
+    } catch (error) {
+      showError(error);
+    } finally {
+      if (submitButton) submitButton.disabled = false;
+    }
+  });
+}
+
     const searchInput = document.getElementById("article-search");
 
     if (searchInput) {
