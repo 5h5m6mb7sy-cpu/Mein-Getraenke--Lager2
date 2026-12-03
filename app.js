@@ -1497,6 +1497,7 @@ async function renderArticleList(searchText = "") {
   }
 }
 
+
 async function startApp() {
   try {
     await openDatabase();
@@ -1511,6 +1512,27 @@ async function startApp() {
 
     if (backButton) {
       backButton.addEventListener("click", showDashboard);
+    }
+
+    const addArticleButton = document.getElementById("add-article-button");
+    const articleFormSection = document.getElementById("article-form-section");
+    const articleForm = document.getElementById("article-form");
+
+    if (addArticleButton && articleFormSection) {
+      addArticleButton.addEventListener("click", () => {
+        if (articleForm) {
+          articleForm.reset();
+
+          const articleId = document.getElementById("article-id");
+          if (articleId) articleId.value = "";
+        }
+
+        articleFormSection.hidden = false;
+        articleFormSection.scrollIntoView({
+          behavior: "smooth",
+          block: "start"
+        });
+      });
     }
 
     const searchInput = document.getElementById("article-search");
@@ -1532,6 +1554,7 @@ async function startApp() {
     showError(error);
   }
 }
+
 
 /* -----------------------------------------------------
    ÖFFENTLICHE APP-FUNKTIONEN
