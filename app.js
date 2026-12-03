@@ -336,13 +336,15 @@ function validateArticle(data) {
   };
 }
 
+
 async function saveArticle(data) {
   const article = validateArticle(data);
+  const initialStock = article.stock;
 
-  return runTransaction(["articles"], "readwrite", async tx => {
-    const store = getStore(tx, "articles");
-
-    if (data.id) {
+  // Bestehenden Artikel bearbeiten
+  if (data.id) {
+    return runTransaction(["articles"], "readwrite", async tx => {
+      const store = getStore(tx, "articles");
       const old = await getFromStore(store, data.id);
 
       if (!old) {
@@ -358,15 +360,40 @@ async function saveArticle(data) {
 
       article.id = old.id;
       article.createdAt = old.createdAt;
+
       store.put(article);
-
       return old.id;
-    }
+    });
+  }
 
-    article.createdAt = now();
-    return requestResult(store.add(article));
-  });
+  // Neuen Artikel zunächst mit Bestand 0 speichern
+  article.stock = 0;
+  article.createdAt = now();
+
+  const articleId = await runTransaction(
+    ["articles"],
+    "readwrite",
+    async tx => {
+      const store = getStore(tx, "articles");
+      return requestResult(store.add(article));
+    }
+  );
+
+  // Anfangsbestand als eigene Lagerbewegung buchen
+  if (initialStock > 0) {
+    await postStockMovement({
+      articleId,
+      type: "stock_correction",
+      quantity: initialStock,
+      direction: 1,
+      note: "Anfangsbestand bei Artikelanlage",
+      bookingKey: makeId()
+    });
+  }
+
+  return articleId;
 }
+
 
 async function getArticle(id) {
   return runTransaction(["articles"], "readonly", async tx => {
