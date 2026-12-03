@@ -367,8 +367,9 @@ async function saveArticle(data) {
   }
 
   // Neuen Artikel zunächst mit Bestand 0 speichern
-  article.stock = 0;
-  article.createdAt = now();
+delete article.id;
+article.stock = 0;
+article.createdAt = now();
 
   const articleId = await runTransaction(
     ["articles"],
